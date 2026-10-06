@@ -9,7 +9,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
 }
 
 // Shadow schema: Hallery-only metadata layer.
@@ -62,6 +62,8 @@ model Gallery {
   updatedAt          DateTime  @updatedAt
 
   @@unique([workspaceId, notionDataSourceId])
+  // Postgres does not index a foreign key on its own; the sidebar walks this to nest tabs.
+  @@index([parentGalleryId])
 }
 
 /// A persistent, Notion-like lens over one gallery. Query state and gallery-card

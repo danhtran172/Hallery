@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, rename, stat, unlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
+import { blobExists, getBlob, listBlobs, putBlob, removeBlobs } from "@/lib/blob-store";
 
 /**
- * Local copies of cover images.
+ * Hallery's own copies of cover images, kept in Supabase Storage (see `blob-store.ts`).
  *
  * Notion serves files through signed URLs that expire within the hour, so remembering a
  * URL keeps a cover alive for less than a day — after that every card has to ask Notion
@@ -12,11 +12,11 @@ import sharp from "sharp";
  * once, served from here forever, with no further Notion traffic.
  */
 
-const CACHE_DIR = path.join(process.cwd(), ".hallery-cache", "covers");
 const THUMBNAIL_SUFFIX = ".thumbnail.webp";
 const CARD_SUFFIX = ".card.webp";
 const DETAIL_SUFFIX = ".detail.webp";
-const CACHE_BYTE_BUDGET = 512 * 1024 * 1024;
+/** Supabase's free plan holds 1 GB in all; leave room for everything else in it. */
+const CACHE_BYTE_BUDGET = Number(process.env.COVER_CACHE_BYTES) || 700 * 1024 * 1024;
 const MAX_CONCURRENT_JOBS = 3;
 const MAINTENANCE_EVERY_WRITES = 16;
 
@@ -97,16 +97,8 @@ function drainCoverJobs() {
 }
 
 async function writeCoverFile(filename: string, bytes: Buffer) {
-  await mkdir(CACHE_DIR, { recursive: true });
-  const target = path.join(CACHE_DIR, filename);
-  const temporary = path.join(CACHE_DIR, `.${filename}.${process.pid}.${crypto.randomUUID()}.tmp`);
-  try {
-    await writeFile(temporary, bytes);
-    await rename(temporary, target);
-  } catch (error) {
-    await unlink(temporary).catch(() => undefined);
-    throw error;
-  }
+  const extension = filename.split(".").pop() ?? "";
+  await putBlob(filename, bytes, CONTENT_TYPE_BY_EXTENSION[extension] ?? "application/octet-stream");
 
   cacheWrites += 1;
   if (cacheWrites % MAINTENANCE_EVERY_WRITES === 0) void scheduleCachePrune();
@@ -122,40 +114,23 @@ function scheduleCachePrune(): Promise<void> {
 }
 
 async function pruneCoverCache() {
-  let names: string[];
-  try {
-    names = await readdir(CACHE_DIR);
-  } catch {
-    return;
-  }
-
-  const entries = await Promise.all(
-    names
-      .filter((name) => !name.endsWith(".tmp"))
-      .map(async (name) => {
-        const file = path.join(CACHE_DIR, name);
-        try {
-          const info = await stat(file);
-          return info.isFile() ? { file, size: info.size, usedAt: info.mtimeMs } : null;
-        } catch {
-          return null;
-        }
-      }),
-  );
-  const files = entries.filter((entry): entry is { file: string; size: number; usedAt: number } => entry !== null);
+  const files = await listBlobs().catch(() => []);
   let total = files.reduce((sum, file) => sum + file.size, 0);
   if (total <= CACHE_BYTE_BUDGET) return;
 
+  // Storage keeps no reliable "last read" time, so the oldest-written files go first.
+  const evict: string[] = [];
   for (const file of files.sort((left, right) => left.usedAt - right.usedAt)) {
-    await unlink(file.file).catch(() => undefined);
+    evict.push(file.name);
     total -= file.size;
-    if (total <= CACHE_BYTE_BUDGET) return;
+    if (total <= CACHE_BYTE_BUDGET) break;
   }
+  await removeBlobs(evict).catch(() => undefined);
 }
 
-function touchCoverFile(filename: string) {
-  const now = new Date();
-  void utimes(path.join(CACHE_DIR, filename), now, now).catch(() => undefined);
+/** Reads one stored file; a missing or evicted one is null, never an error. */
+async function readCoverFile(filename: string): Promise<Buffer | null> {
+  return getBlob(filename).catch(() => null);
 }
 
 /** Notion page ids are uuids; refuse anything else so a page id can't escape the cache dir. */
@@ -270,15 +245,9 @@ export async function storeCoverImage(pageId: string, sourceUrl: string): Promis
 }
 
 export async function readCoverImage(filename: string): Promise<Buffer | null> {
-  // Guard against a stored name that tries to walk out of the cache directory.
+  // Guard against a stored name that tries to reach outside its own page's files.
   if (filename !== path.basename(filename)) return null;
-  try {
-    const bytes = await readFile(path.join(CACHE_DIR, filename));
-    touchCoverFile(filename);
-    return bytes;
-  } catch {
-    return null;
-  }
+  return readCoverFile(filename);
 }
 
 /**
@@ -370,45 +339,23 @@ export async function storeCoverThumbnailFromUrl(pageId: string, sourceUrl: stri
 
 export async function readCoverThumbnail(filename: string): Promise<Buffer | null> {
   if (filename !== path.basename(filename) || !filename.endsWith(THUMBNAIL_SUFFIX)) return null;
-  try {
-    const bytes = await readFile(path.join(CACHE_DIR, filename));
-    touchCoverFile(filename);
-    return bytes;
-  } catch {
-    return null;
-  }
+  return readCoverFile(filename);
 }
 
 export async function readCoverCard(filename: string): Promise<Buffer | null> {
   if (filename !== path.basename(filename) || !filename.endsWith(CARD_SUFFIX)) return null;
-  try {
-    const bytes = await readFile(path.join(CACHE_DIR, filename));
-    touchCoverFile(filename);
-    return bytes;
-  } catch {
-    return null;
-  }
+  return readCoverFile(filename);
 }
 
 export async function readCoverDetail(filename: string): Promise<Buffer | null> {
   if (filename !== path.basename(filename) || !filename.endsWith(DETAIL_SUFFIX)) return null;
-  try {
-    const bytes = await readFile(path.join(CACHE_DIR, filename));
-    touchCoverFile(filename);
-    return bytes;
-  } catch {
-    return null;
-  }
+  return readCoverFile(filename);
 }
 
 /** Lets a server-rendered Detail fall back to its source before referencing an LRU-evicted file. */
 export async function coverFileExists(filename: string): Promise<boolean> {
   if (filename !== path.basename(filename)) return false;
-  try {
-    return (await stat(path.join(CACHE_DIR, filename))).isFile();
-  } catch {
-    return false;
-  }
+  return blobExists(filename).catch(() => false);
 }
 
 /** A derivative may only live under its own page's cache namespace. */

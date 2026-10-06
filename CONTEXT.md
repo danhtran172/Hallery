@@ -29,7 +29,7 @@ Quy tắc chủ đạo do chủ dự án đặt ra và đã nhấn mạnh nhiề
 | Đổi tên property | Chỉ đổi tên hiển thị trong Hallery (`displayConfig.nameOverride`). Notion không biết. |
 | "Không quản lý" một prop | Cờ `PropertyConfig.disabled`. Prop trong Notion nguyên vẹn, Hallery coi như không tồn tại. |
 | Sắp xếp nav bar | Chỉ trong Hallery. |
-| Cover, layout, display config | Metadata riêng của Hallery, lưu trong SQLite. |
+| Cover, layout, display config | Metadata riêng của Hallery, lưu trong Postgres (Supabase). |
 
 Vì Notion không có chỗ lưu "prop này nên hiển thị thế nào", Hallery vận hành một **shadow schema** song song,
 ánh xạ theo `database_id` + `property_id`. Đây là toàn bộ giá trị khác biệt của sản phẩm.
@@ -45,7 +45,8 @@ Vì Notion không có chỗ lưu "prop này nên hiển thị thế nào", Halle
 
 ```
 Next.js 16.3.1 (App Router, Turbopack)  ·  React 19.2  ·  TypeScript  ·  Tailwind v4
-Prisma 7.9.1 + SQLite qua @prisma/adapter-libsql
+Prisma 7.9.1 + Postgres (Supabase) qua @prisma/adapter-pg  ·  Supabase Storage (ảnh bìa)
+Vercel (vùng sin1, cùng Singapore với Supabase)
 @notionhq/client v5.25.2  ·  @dnd-kit/core  ·  sharp
 ```
 
@@ -57,8 +58,12 @@ Prisma 7.9.1 + SQLite qua @prisma/adapter-libsql
 2. **Notion SDK v5 dùng model `data_sources`, không phải `database` trực tiếp.**
    Query bằng `notion.dataSources.query({ data_source_id })`. Model `Gallery` lưu cả hai id, unique theo `notionDataSourceId`.
 
-3. **Prisma 7 bắt buộc driver adapter.** Dùng `@prisma/adapter-libsql`, **không** dùng `better-sqlite3`
-   (cần Visual Studio Build Tools, cài thất bại trên máy này).
+3. **Prisma 7 bắt buộc driver adapter.** Dùng `@prisma/adapter-pg` (`lib/db.ts`). Hai chuỗi kết nối:
+   `DATABASE_URL` = transaction pooler cổng 6543 (app), `DIRECT_URL` = session pooler cổng 5432 (chỉ `prisma migrate`).
+   Biến môi trường đủ bộ ở `.env.example`. `src/generated` bị gitignore → script `build` chạy `prisma generate` trước.
+   (Trước 06/10/2026 là SQLite `dev.db` + libsql; 21 migration SQLite đã gộp thành một baseline Postgres, bản cũ ở lịch sử git.)
+   ⚠ **Mỗi migration tạo bảng mới phải `ENABLE ROW LEVEL SECURITY` cho bảng đó** — Supabase mở schema `public` qua
+   Data API, không RLS thì ai có anon key cũng đọc được token Notion.
 
 4. **Dev server ôm Prisma client cũ sau mỗi lần migrate.** Triệu chứng: `no such column: …` hoặc
    `Cannot read properties of undefined (reading 'findMany')`. → **Restart dev server sau mỗi `prisma migrate`.**
@@ -132,7 +137,9 @@ select, status, multi_select. Field read-only (formula, rollup, created_time…)
 **Ảnh bìa:** nguồn ảnh chọn trong editor bố cục (`coverSource`): ảnh bìa page / prop Files hoặc URL /
 **ảnh đầu tiên trong nội dung page**. **Ctrl + kéo** để chỉnh vị trí, lưu riêng từng page (`CoverPosition`).
 Ảnh tải lười theo IntersectionObserver qua `/api/galleries/[id]/cover-preview`, có thumbnail WebP và bản đầy đủ
-lưu về `.hallery-cache/covers` nên không phụ thuộc signed URL.
+lưu vào bucket riêng tư `covers` trên Supabase Storage (`lib/blob-store.ts`, tự tạo bucket khi ghi lần đầu, ngân sách
+700 MB, bỏ file ghi cũ nhất trước) nên không phụ thuộc signed URL. Ảnh tới trình duyệt chỉ qua `/api/covers`, sau cổng
+mật khẩu. Thiếu `SUPABASE_URL`/`SUPABASE_SECRET_KEY` thì không lưu gì, dùng URL Notion như khi tải hỏng.
 
 **Chưa làm:** hiển thị/sửa **Relation**, sửa **People** và **Files**, prop Files nhiều ảnh.
 
@@ -327,7 +334,10 @@ CoverPosition      → galleryId + notionPageId, posX, posY
 
 ## 5. Nợ kỹ thuật & rủi ro đã biết
 
-- **Token Notion lưu plaintext trong SQLite.** Phải xử lý trước khi có người dùng ngoài máy dev.
+- **Token Notion lưu plaintext trong Postgres** (Supabase mã hoá ổ đĩa, nhưng ai có quyền DB đọc được). RLS chặn Data API.
+- **Một mật khẩu chung, không tài khoản** (`APP_PASSWORD`, `src/proxy.ts`, trang `/login` là route handler để không lộ
+  sidebar). Không có giới hạn số lần thử, chỉ trễ 1 giây mỗi lần sai — mật khẩu phải dài. Trên Vercel thiếu mật khẩu thì
+  app khoá (503); ở máy local thiếu thì mở.
 - **Trần crawl 2.500 dòng** (`MAX_PAGES × PAGE_SIZE`). DB lớn hơn sẽ bị cắt, `has_more` ở lại true.
   Nâng `MAX_PAGES` lên 100 là lấy lại mức 5.000 — **đang chờ chủ dự án quyết**.
 - **Relation**: nay đã có DB thật có relation — "Hentai Gallery" (workspace "Vynne's Space") với "Chapters Data"
@@ -389,11 +399,8 @@ Multi-user permission, chia sẻ view, thông báo streak/deadline.
 
 - **Verify trên dữ liệu Notion thật, không chỉ build sạch.** Có database thật "Game Station".
   Đọc DB nhanh không cần chạy app:
-  ```js
-  const { DatabaseSync } = require("node:sqlite");
-  const db = new DatabaseSync("./dev.db");
-  db.prepare("SELECT * FROM Gallery").all();
-  ```
+  Supabase dashboard → SQL Editor, hoặc `npx prisma studio`. (`dev.db` cũ chỉ còn là bản gốc để chép sang —
+  `scripts/copy-sqlite-to-supabase.mjs`.)
   Kiểm HTML server trả về khi Browser pane không dùng được:
   ```js
   const html = await (await fetch("http://localhost:3000/galleries/<id>")).text();
