@@ -29,6 +29,12 @@ export const authErrors = {
   accountNotFound: () => new AuthError(404, "ACCOUNT_NOT_FOUND", "Không tìm thấy tài khoản với tên đăng nhập hoặc email này."),
   emailRateLimited: () =>
     new AuthError(429, "EMAIL_RATE_LIMITED", "Hệ thống vừa gửi quá nhiều email nên chưa gửi được mã. Hãy thử lại sau."),
+  emailSendFailed: () =>
+    new AuthError(
+      502,
+      "EMAIL_SEND_FAILED",
+      "Không gửi được email chứa mã — máy chủ mail của Hallery đang từ chối. Báo cho người quản trị Hallery.",
+    ),
   emailNotConfirmed: () =>
     new AuthError(403, "EMAIL_NOT_CONFIRMED", "Hãy xác nhận email trước: nhập mã đã gửi, hoặc gửi mã mới."),
   resendCooldown: (resendAvailableAt: Date) =>

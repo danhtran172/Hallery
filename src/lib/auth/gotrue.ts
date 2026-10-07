@@ -91,8 +91,12 @@ function mapProviderError(path: string, method: string, failure: ProviderError):
   }
   console.warn(`Supabase ${method} ${path.split("?")[0]} failed with HTTP ${failure.status} (${failure.code ?? "no code"}).`);
   if (failure.status === 429) return new AuthError(429, failure.code ?? "RATE_LIMITED", "Thử quá nhiều lần. Đợi một lúc rồi thử lại.");
+  // Judged by the provider's code, not its wording: "Error sending confirmation email" (a
+  // mail-server failure) also mentions "email" and "confirm", and once read as "not
+  // confirmed yet" it hid the real failure behind a code step whose code never came.
+  if (failure.code === "email_not_confirmed") return authErrors.emailNotConfirmed();
+  if (message.includes("sending") && message.includes("email")) return authErrors.emailSendFailed();
   if (message.includes("already")) return new AuthError(409, failure.code ?? "ALREADY_EXISTS", "Email hoặc tên đăng nhập này đã có tài khoản.");
-  if (message.includes("email") && message.includes("confirm")) return authErrors.emailNotConfirmed();
   const error = authErrors.providerFailure(failure.status);
   return new AuthError(error.status, failure.code ?? error.code, error.message);
 }

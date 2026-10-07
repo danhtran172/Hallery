@@ -12,9 +12,11 @@
  */
 import "dotenv/config";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import pg from "pg";
 
-const SQLITE_PATH = new URL("../dev.db", import.meta.url);
+// A plain path: node:sqlite on Node 22.14 refuses a file URL.
+const SQLITE_PATH = fileURLToPath(new URL("../dev.db", import.meta.url));
 const TABLES = [
   "Workspace",
   "Gallery",
