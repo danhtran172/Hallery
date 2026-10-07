@@ -3,7 +3,12 @@ import { notFound } from "next/navigation";
 import { isFullDataSource, isFullPage } from "@notionhq/client";
 import { db } from "@/lib/db";
 import { currentOwnerId, galleryOf } from "@/lib/auth/access";
-import { getGalleryNotionSnapshot, snapshotPage, type GalleryNotionSnapshot } from "@/lib/gallery-notion-cache";
+import {
+  SNAPSHOT_META_SELECT,
+  getGalleryNotionSnapshot,
+  snapshotPage,
+  type GalleryNotionSnapshot,
+} from "@/lib/gallery-notion-cache";
 import { classifyNotionError, isNotionAccessError } from "@/lib/notion-errors";
 import { NotionProblemState } from "@/components/notion-problem";
 import { TrashedGalleryState } from "@/components/trashed-gallery";
@@ -35,9 +40,17 @@ export async function ItemDetailView({
   viewId?: string | null;
 }) {
   const ownerId = await currentOwnerId();
+  // Read alongside the gallery rather than after it; only used once the gallery proved the
+  // caller's. One round trip fewer each time an item opens.
+  const cachedPending = db.pageImageCache.findUnique({ where: { notionPageId: pageId } }).catch(() => null);
   const gallery = await db.gallery.findFirst({
     where: { id: galleryId, ...galleryOf(ownerId) },
-    include: { workspace: true, propertyConfigs: true, views: { orderBy: { sortOrder: "asc" } } },
+    include: {
+      workspace: true,
+      propertyConfigs: true,
+      views: { orderBy: { sortOrder: "asc" } },
+      notionCache: { select: SNAPSHOT_META_SELECT },
+    },
   });
   if (!gallery) notFound();
   if (gallery.deletedAt) return <TrashedGalleryState galleryId={galleryId} name={gallery.name} />;
@@ -53,6 +66,7 @@ export async function ItemDetailView({
       galleryId,
       dataSourceId: gallery.notionDataSourceId,
       accessToken: gallery.workspace.accessToken,
+      meta: gallery.notionCache,
     });
   } catch (error) {
     if (!isNotionAccessError(error)) throw error;
@@ -116,7 +130,7 @@ export async function ItemDetailView({
   );
 
   const coverSource = galleryConfig.coverSource;
-  const cached = layout.cover !== "none" ? await db.pageImageCache.findUnique({ where: { notionPageId: pageId } }) : null;
+  const cached = layout.cover !== "none" ? await cachedPending : null;
   const directCoverUrl = resolveCoverUrl(pageRes, coverSource);
   const cachedContentUrl = cached?.storedFile
     ? storedCoverUrl(pageId)

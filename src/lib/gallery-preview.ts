@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { peekGalleryNotionSnapshot } from "@/lib/gallery-notion-cache";
+import { peekKnownSnapshot } from "@/lib/gallery-notion-cache";
 import { storedCoverCardUrl } from "@/lib/cover-store";
 
 export type GalleryPreview = {
@@ -29,16 +29,20 @@ export async function galleryPreviews(galleryIds: string[]): Promise<Map<string,
 
   const pageIdsByGallery = new Map<string, string[]>();
   const counts = new Map<string, number>();
-  for (const galleryId of galleryIds) {
-    if (!cacheById.has(galleryId)) continue;
-    const snapshot = await peekGalleryNotionSnapshot(galleryId).catch(() => null);
-    if (!snapshot) continue;
-    counts.set(galleryId, snapshot.pages.length);
+  // In parallel, and from the versions just read: one at a time, each with its own lookup
+  // of that version, cost the dashboard a database round trip per gallery.
+  const snapshots = await Promise.all(
+    caches.map((cache) => peekKnownSnapshot(cache.galleryId, cache).catch(() => null)),
+  );
+  caches.forEach((cache, index) => {
+    const snapshot = snapshots[index];
+    if (!snapshot) return;
+    counts.set(cache.galleryId, snapshot.pages.length);
     pageIdsByGallery.set(
-      galleryId,
+      cache.galleryId,
       snapshot.pages.slice(0, LOOKAHEAD).map((page) => page.id),
     );
-  }
+  });
 
   const allPageIds = [...pageIdsByGallery.values()].flat();
   const images = allPageIds.length

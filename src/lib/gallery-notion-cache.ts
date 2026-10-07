@@ -23,15 +23,19 @@ const FULL_RECONCILE_INTERVAL_MS = 10 * 60 * 1000;
 const DELTA_OVERLAP_MS = 5 * 1000;
 const FAILED_SYNC_BACKOFF_MS = 60 * 1000;
 
-/** Rows per request. Notion allows up to 100; smaller pages trade round trips for lighter responses. */
-const PAGE_SIZE = 50;
+/**
+ * Rows per request — Notion's maximum. The rate limit counts requests, not rows, and every
+ * extra page is another ~0.6 s answer plus the 340 ms gap below: at 50 a 289-row database
+ * took six round trips on its first open, at 100 it takes three.
+ */
+const PAGE_SIZE = 100;
 
 /**
  * Ceiling on how many pages one crawl will walk. At Notion's ~3 req/s a database large
  * enough to hit this would keep the first visitor waiting well over ten seconds; stopping
  * leaves `has_more` set, which every counter already reads as "there are more than this".
  */
-const MAX_PAGES = 50;
+const MAX_PAGES = 25; // × PAGE_SIZE = the same 2,500-row ceiling as before (raising it is the owner's call).
 
 /** Notion allows roughly three requests a second, and a cursor walk is the one place we can outrun it. */
 const MIN_REQUEST_GAP_MS = 340;
@@ -57,6 +61,23 @@ export type GalleryNotionSnapshot = {
 };
 
 export type GallerySyncResult = { changed: boolean; reconciled: boolean };
+
+/** The cache row's bookkeeping columns, small enough to ride along with a gallery query. */
+export const SNAPSHOT_META_SELECT = {
+  updatedAt: true,
+  freshUntil: true,
+  staleUntil: true,
+  expiresAt: true,
+  lastSyncError: true,
+} as const;
+
+type SnapshotMeta = {
+  updatedAt: Date;
+  freshUntil: Date | null;
+  staleUntil: Date | null;
+  expiresAt: Date;
+  lastSyncError: string | null;
+};
 
 const NOTION_PROBLEMS = new Set<NotionProblem>(["unauthorized", "not_shared", "rate_limited", "unavailable"]);
 
@@ -147,15 +168,21 @@ export async function getGalleryNotionSnapshot({
   galleryId,
   dataSourceId,
   accessToken,
+  meta: knownMeta,
 }: {
   galleryId: string;
   dataSourceId: string;
   accessToken: string;
+  /**
+   * The cache row's bookkeeping when the caller already loaded it with the gallery (see
+   * SNAPSHOT_META_SELECT) — saves a round trip; `null` means the gallery has no row yet.
+   */
+  meta?: SnapshotMeta | null;
 }): Promise<GalleryNotionSnapshot> {
-  const meta = await db.galleryNotionCache.findUnique({
-    where: { galleryId },
-    select: { updatedAt: true, freshUntil: true, staleUntil: true, expiresAt: true, lastSyncError: true },
-  });
+  const meta =
+    knownMeta !== undefined
+      ? knownMeta
+      : await db.galleryNotionCache.findUnique({ where: { galleryId }, select: SNAPSHOT_META_SELECT });
 
   if (meta) {
     const syncProblem = problemFromStoredError(meta.lastSyncError);
@@ -171,9 +198,14 @@ export async function getGalleryNotionSnapshot({
       );
 
       if (freshUntil.getTime() > now) return snapshot;
-      if (staleUntil > now) {
-        const retryAfter = meta.lastSyncError ? meta.updatedAt.getTime() + FAILED_SYNC_BACKOFF_MS : 0;
-        if (retryAfter <= now) after(() => {
+      const retryAfter = meta.lastSyncError ? meta.updatedAt.getTime() + FAILED_SYNC_BACKOFF_MS : 0;
+      // Notion refused moments ago (a database no longer shared, say): asking again on
+      // every render only made each visit wait a second for the same refusal.
+      if (retryAfter > now) return snapshot;
+      // A row whose last refresh already failed is retried behind the response too: making
+      // the reader wait is only worth it when that wait is likely to bring fresher data.
+      if (staleUntil > now || meta.lastSyncError) {
+        after(() => {
           // The previous snapshot stays visible on failure. The refresh stores a concise
           // diagnostic itself, and swallowing here avoids an unhandled background task.
           return syncGalleryNotionSnapshot({ galleryId, dataSourceId, accessToken }).catch(() => undefined);
@@ -206,6 +238,14 @@ export async function peekGalleryNotionSnapshot(galleryId: string): Promise<Gall
     select: { updatedAt: true, lastSyncError: true },
   });
   if (!meta) return null;
+  return peekKnownSnapshot(galleryId, meta);
+}
+
+/** The same, for a caller that already read the row's version — no query at all when memoised. */
+export function peekKnownSnapshot(
+  galleryId: string,
+  meta: { updatedAt: Date; lastSyncError: string | null },
+): Promise<GalleryNotionSnapshot | null> {
   return loadParsedSnapshot(galleryId, meta.updatedAt.getTime(), problemFromStoredError(meta.lastSyncError));
 }
 

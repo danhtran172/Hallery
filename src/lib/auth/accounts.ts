@@ -64,10 +64,30 @@ async function getProfile(userId: string): Promise<Profile> {
 }
 
 /**
+ * Every request reads its account, and the profile is a round trip away. As QuestLog does
+ * (its ValidationReuseWindow), an account read moments ago is reused for this long. The
+ * window bounds how long a lock applied straight in the database keeps a session working;
+ * changes made through this module forget the cached copy at once.
+ */
+const ACCOUNT_REUSE_MS = 30_000;
+const MAX_CACHED_ACCOUNTS = 256;
+const recentAccounts = new Map<string, { account: Account; until: number }>();
+
+export function forgetAccount(userId: string) {
+  recentAccounts.delete(userId);
+}
+
+/**
  * The account behind a user the provider just vouched for. Supabase keeps the current
  * email until a change is confirmed, so `profiles.email` follows whatever it reports.
  */
 export async function accountFor(userId: string, email: string | null, emailVerified = true): Promise<Account> {
+  const now = Date.now();
+  const recent = recentAccounts.get(userId);
+  if (recent && recent.until > now && (!email || recent.account.email.toLowerCase() === email.trim().toLowerCase())) {
+    return recent.account;
+  }
+
   const profile = await getProfile(userId);
   const effective = email?.trim() || profile.email;
   if (profile.email.toLowerCase() !== effective.toLowerCase()) {
@@ -75,7 +95,13 @@ export async function accountFor(userId: string, email: string | null, emailVeri
       console.warn("Profile email could not be synchronised", error);
     });
   }
-  return toAccount(profile, effective, emailVerified);
+  const account = toAccount(profile, effective, emailVerified);
+  if (recentAccounts.size >= MAX_CACHED_ACCOUNTS) {
+    for (const [key, entry] of recentAccounts) if (entry.until <= now) recentAccounts.delete(key);
+    if (recentAccounts.size >= MAX_CACHED_ACCOUNTS) recentAccounts.clear();
+  }
+  recentAccounts.set(userId, { account, until: now + ACCOUNT_REUSE_MS });
+  return account;
 }
 
 const accountForUser = (user: GoTrueUser) => accountFor(user.id, user.email, Boolean(user.email_confirmed_at));
@@ -156,6 +182,7 @@ async function setPassword(userId: string, password: string) {
 }
 
 async function deleteUser(userId: string) {
+  forgetAccount(userId);
   await call(`/auth/v1/admin/users/${encodeURIComponent(userId)}`, { method: "DELETE", service: true });
 }
 
@@ -285,6 +312,7 @@ export async function changePassword(account: Account, newPassword: string, curr
   if (currentPassword !== null) await passwordGrant(account.email, currentPassword);
   await setPassword(account.id, newPassword);
   await db.profile.update({ where: { userId: account.id }, data: { mustChangePassword: false, hasPassword: true } });
+  forgetAccount(account.id);
   await writeAudit(account.id, account.hasPassword ? "password_changed" : "password_set", true);
   return login(account.email, newPassword);
 }
@@ -302,6 +330,7 @@ export async function changeUsername(account: Account, username: string): Promis
     if (isUniqueViolation(error)) throw authErrors.usernameTaken();
     throw error;
   }
+  forgetAccount(account.id);
   await writeAudit(account.id, "username_changed", true);
   return { ...account, username: trimmed };
 }
@@ -339,6 +368,7 @@ export async function claimUsername(account: Account, username: string): Promise
     throw error;
   }
   if (count === 0) throw authErrors.onboardingComplete();
+  forgetAccount(account.id);
   await writeAudit(account.id, "username_claimed", true);
   return { ...account, username: trimmed, onboarding: "complete" };
 }
@@ -397,6 +427,7 @@ export async function completeGoogleSignIn(authCode: string, codeVerifier: strin
         mustChangePassword: false,
       },
     });
+    forgetAccount(user.id);
     await writeAudit(user.id, "unverified_profile_reclaimed", true);
     profile = await getProfile(user.id);
   }
@@ -466,6 +497,7 @@ export async function completePasswordReset(userId: string, email: string, newPa
   if ((await getProfile(userId)).status !== "active") throw authErrors.locked();
   await setPassword(userId, newPassword);
   await db.profile.update({ where: { userId }, data: { hasPassword: true, mustChangePassword: false } });
+  forgetAccount(userId);
   await writeAudit(userId, "password_reset", true);
 
   const signedIn = await login(email, newPassword);

@@ -1,6 +1,6 @@
 import { isFullDataSource } from "@notionhq/client";
 import { db } from "@/lib/db";
-import { peekGalleryNotionSnapshot } from "@/lib/gallery-notion-cache";
+import { peekKnownSnapshot } from "@/lib/gallery-notion-cache";
 import { fold } from "@/lib/gallery-query";
 import { getPageIcon, getPageTitle, getTitlePropertyName } from "@/lib/notion-schema";
 
@@ -35,7 +35,16 @@ export async function searchEverything(ownerId: string, query: string): Promise<
   const needle = fold(query);
   const galleries = await db.gallery.findMany({
     where: { deletedAt: null, workspace: { ownerId } },
-    select: { id: true, name: true, icon: true, autoAdded: true, sortOrder: true, workspace: { select: { name: true } } },
+    select: {
+      id: true,
+      name: true,
+      icon: true,
+      autoAdded: true,
+      sortOrder: true,
+      workspace: { select: { name: true } },
+      // The snapshot versions come along, so the snapshots below need no lookup of their own.
+      notionCache: { select: { updatedAt: true, lastSyncError: true } },
+    },
     orderBy: [{ autoAdded: "asc" }, { sortOrder: "asc" }],
   });
 
@@ -54,8 +63,13 @@ export async function searchEverything(ownerId: string, query: string): Promise<
   if (!needle) return { galleries: galleryHits, items: [] };
 
   const scored: (SearchItemHit & { score: number })[] = [];
-  for (const gallery of galleries) {
-    const snapshot = await peekGalleryNotionSnapshot(gallery.id);
+  const snapshots = await Promise.all(
+    galleries.map((gallery) =>
+      gallery.notionCache ? peekKnownSnapshot(gallery.id, gallery.notionCache).catch(() => null) : null,
+    ),
+  );
+  for (const [index, gallery] of galleries.entries()) {
+    const snapshot = snapshots[index];
     if (!snapshot || !isFullDataSource(snapshot.dataSourceRes)) continue;
     const titleName = getTitlePropertyName(snapshot.dataSourceRes.properties);
     for (const page of snapshot.pages) {

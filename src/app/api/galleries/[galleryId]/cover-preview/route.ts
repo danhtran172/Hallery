@@ -11,8 +11,9 @@ import {
   storedCoverThumbnailUrl,
 } from "@/lib/cover-store";
 import { db } from "@/lib/db";
+import type { PageImageCache } from "@/generated/prisma/client";
 import { apiOwnerId, galleryOf } from "@/lib/auth/access";
-import { getGalleryNotionSnapshot, snapshotPage } from "@/lib/gallery-notion-cache";
+import { SNAPSHOT_META_SELECT, getGalleryNotionSnapshot, snapshotPage } from "@/lib/gallery-notion-cache";
 import { parseGalleryConfig, CONTENT_IMAGE, resolveCoverUrl } from "@/lib/notion-cover";
 import { parseViewLayoutConfig } from "@/lib/gallery-view";
 
@@ -24,7 +25,11 @@ async function resolveCoverSource(galleryId: string, pageId: string, viewId: str
   if (!ownerId) return null;
   const gallery = await db.gallery.findFirst({
     where: { id: galleryId, ...galleryOf(ownerId) },
-    include: { workspace: true, views: { orderBy: { sortOrder: "asc" } } },
+    include: {
+      workspace: true,
+      views: { orderBy: { sortOrder: "asc" } },
+      notionCache: { select: SNAPSHOT_META_SELECT },
+    },
   });
   if (!gallery) return null;
 
@@ -39,6 +44,7 @@ async function resolveCoverSource(galleryId: string, pageId: string, viewId: str
     galleryId,
     dataSourceId: gallery.notionDataSourceId,
     accessToken: gallery.workspace.accessToken,
+    meta: gallery.notionCache,
   });
   const page = snapshotPage(snapshot, pageId);
   if (!page) return { fullUrl: null, storedFile: null };
@@ -48,11 +54,15 @@ async function resolveCoverSource(galleryId: string, pageId: string, viewId: str
 
 type CardCoverUrls = { previewUrl: string | null; cardUrl: string | null };
 
-async function resolveCardCoverUrls(pageId: string, source: CoverSource): Promise<CardCoverUrls> {
+async function resolveCardCoverUrls(
+  pageId: string,
+  source: CoverSource,
+  cachedPending: Promise<PageImageCache | null>,
+): Promise<CardCoverUrls> {
   if (!source.fullUrl) return { previewUrl: null, cardUrl: null };
 
   const sourceKey = source.storedFile ? `stored:${source.storedFile}` : coverSourceFingerprint(source.fullUrl);
-  const cached = await db.pageImageCache.findUnique({ where: { notionPageId: pageId } });
+  const cached = await cachedPending;
   if (cached?.thumbnailFile && cached.cardFile && cached.detailFile && cached.thumbnailSource === sourceKey) {
     return {
       previewUrl: storedCoverThumbnailUrl(pageId, cached.checkedAt.getTime(), cached.thumbnailFile),
@@ -104,6 +114,10 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/gallerie
   // that was recorded before it did.
   if (request.nextUrl.searchParams.get("retry") === "1") clearHostCooldowns();
 
+  // Read alongside the source lookup instead of after it: one round trip fewer per card.
+  // Only used once the source lookup has confirmed the gallery is the caller's.
+  const cachedPending = db.pageImageCache.findUnique({ where: { notionPageId: pageId } }).catch(() => null);
+
   let source: CoverSource | null;
   try {
     source = await resolveCoverSource(galleryId, pageId, viewId);
@@ -115,7 +129,7 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/gallerie
   if (!source) return Response.json({ previewUrl: null, cardUrl: null, fullUrl: null }, { status: 404 });
 
   try {
-    const variants = await resolveCardCoverUrls(pageId, source);
+    const variants = await resolveCardCoverUrls(pageId, source, cachedPending);
     return Response.json({
       previewUrl: variants.previewUrl,
       cardUrl: variants.cardUrl,

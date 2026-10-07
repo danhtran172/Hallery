@@ -6,6 +6,10 @@
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
+  // One SQL statement per query, nested includes and all. Without it every `include` is a
+  // separate round trip, and Supabase is ~40 ms away: a gallery page with four includes
+  // paid for four sequential queries before it could start rendering.
+  previewFeatures = ["relationJoins"]
 }
 
 datasource db {

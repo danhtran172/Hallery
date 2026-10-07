@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { isFullDataSource, type PageObjectResponse } from "@notionhq/client";
 import { db } from "@/lib/db";
 import { currentOwnerId, galleryOf } from "@/lib/auth/access";
-import { getGalleryNotionSnapshot, type GalleryNotionSnapshot } from "@/lib/gallery-notion-cache";
+import { SNAPSHOT_META_SELECT, getGalleryNotionSnapshot, type GalleryNotionSnapshot } from "@/lib/gallery-notion-cache";
 import { isNotionAccessError } from "@/lib/notion-errors";
 import { NotionProblemBanner, NotionProblemState } from "@/components/notion-problem";
 import { getPageIcon, getPageTitle, getTitlePropertyName } from "@/lib/notion-schema";
@@ -118,12 +118,32 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
       categoryAxes: { orderBy: { sortOrder: "asc" } },
       views: { orderBy: { sortOrder: "asc" } },
       parentGallery: { select: { id: true, name: true, deletedAt: true } },
-      notionCache: { select: { lastDeltaSyncAt: true, updatedAt: true } },
+      notionCache: { select: { ...SNAPSHOT_META_SELECT, lastDeltaSyncAt: true } },
     },
   });
   if (!gallery) notFound();
   // Trashed: the address still explains itself, but nothing here keeps syncing or writing.
   if (gallery.deletedAt) return <TrashedGalleryState galleryId={galleryId} name={gallery.name} />;
+  const parent = gallery.parentGallery && !gallery.parentGallery.deletedAt ? gallery.parentGallery : null;
+
+  // Galleries nested together read as one set of tabs: the parent, then siblings in sidebar
+  // order around this gallery's own views, then its children. See GalleryViewBar. Started
+  // now and awaited at the end, so its round trip overlaps the rest of the page's work; a
+  // failure only costs the tabs.
+  const groupRowsPending = db.gallery
+    .findMany({
+      where: {
+        workspaceId: gallery.workspaceId,
+        deletedAt: null,
+        id: { not: galleryId },
+        OR: [...(parent ? [{ id: parent.id }, { parentGalleryId: parent.id }] : []), { parentGalleryId: galleryId }],
+      },
+      select: { id: true, name: true, icon: true, parentGalleryId: true, sortOrder: true },
+    })
+    .catch((error) => {
+      console.error("Linked tabs query failed", error);
+      return [];
+    });
   const views = await ensureGalleryViews(gallery);
   const problemContext = {
     workspaceId: gallery.workspaceId,
@@ -137,6 +157,7 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
       galleryId,
       dataSourceId: gallery.notionDataSourceId,
       accessToken: gallery.workspace.accessToken,
+      meta: gallery.notionCache,
     });
   } catch (error) {
     if (!isNotionAccessError(error)) throw error;
@@ -469,19 +490,7 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
     const qs = params.toString();
     return `/galleries/${galleryId}${qs ? `?${qs}` : ""}`;
   };
-  const parent = gallery.parentGallery && !gallery.parentGallery.deletedAt ? gallery.parentGallery : null;
-
-  // Galleries nested together read as one set of tabs: the parent, then siblings in sidebar
-  // order around this gallery's own views, then its children. See GalleryViewBar.
-  const groupRows = await db.gallery.findMany({
-    where: {
-      workspaceId: gallery.workspaceId,
-      deletedAt: null,
-      id: { not: galleryId },
-      OR: [...(parent ? [{ id: parent.id }, { parentGalleryId: parent.id }] : []), { parentGalleryId: galleryId }],
-    },
-    select: { id: true, name: true, icon: true, parentGalleryId: true, sortOrder: true },
-  });
+  const groupRows = await groupRowsPending;
   const bySidebarOrder = (a: { sortOrder: number; name: string }, b: { sortOrder: number; name: string }) =>
     a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "vi");
   const siblings = parent ? groupRows.filter((row) => row.parentGalleryId === parent.id).sort(bySidebarOrder) : [];

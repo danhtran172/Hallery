@@ -22,11 +22,10 @@ if not exist "node_modules" (
 )
 
 echo.
-echo [2/2] Chay dev server (Next.js)...
-echo App se mo tai http://localhost:3000
-echo Nhan Ctrl+C de dung.
+echo [2/2] Chay ban production (nhanh). Chi build lai khi code thay doi.
+echo Muon chay ban dev (tu tai lai khi sua code): npm run dev
 echo.
 
-call npm run dev
+call node scripts/start.mjs
 
 pause

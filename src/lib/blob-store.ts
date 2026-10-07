@@ -53,6 +53,37 @@ export function blobStoreEnabled(): boolean {
   return storage() !== null;
 }
 
+/**
+ * Recently used files, in memory. Each one fetched from the bucket costs a round trip to
+ * Supabase Storage (~0.7 s from the owner's PC for a 20 KB card), and a gallery asks for
+ * dozens at once. Derivative names carry a hash of their source, so a cached copy never goes
+ * stale; the original's fixed name is refreshed by `putBlob` below. Bounded by bytes, and
+ * files too big to be worth keeping (full originals) are skipped.
+ */
+const MEMORY_BUDGET_BYTES = 64 * 1024 * 1024;
+const MEMORY_MAX_FILE_BYTES = 512 * 1024;
+const memory = new Map<string, Buffer>();
+let memoryBytes = 0;
+
+function remember(name: string, bytes: Buffer) {
+  forget(name);
+  if (bytes.byteLength > MEMORY_MAX_FILE_BYTES) return;
+  memory.set(name, bytes);
+  memoryBytes += bytes.byteLength;
+  for (const [oldest, oldBytes] of memory) {
+    if (memoryBytes <= MEMORY_BUDGET_BYTES) break;
+    memory.delete(oldest);
+    memoryBytes -= oldBytes.byteLength;
+  }
+}
+
+function forget(name: string) {
+  const known = memory.get(name);
+  if (!known) return;
+  memory.delete(name);
+  memoryBytes -= known.byteLength;
+}
+
 export async function putBlob(name: string, bytes: Buffer, contentType: string): Promise<void> {
   const store = storage();
   if (!store) throw new Error("Blob store is not configured");
@@ -63,17 +94,29 @@ export async function putBlob(name: string, bytes: Buffer, contentType: string):
     ({ error } = await upload());
   }
   if (error) throw error;
+  // Just made, so likely asked for in a moment — the card that requested it is waiting.
+  remember(name, bytes);
 }
 
 export async function getBlob(name: string): Promise<Buffer | null> {
+  const known = memory.get(name);
+  if (known) {
+    // Re-insert so the map's order stays least-recently-used first.
+    memory.delete(name);
+    memory.set(name, known);
+    return known;
+  }
   const store = storage();
   if (!store) return null;
   const { data, error } = await store.download(name);
   if (error || !data) return null;
-  return Buffer.from(await data.arrayBuffer());
+  const bytes = Buffer.from(await data.arrayBuffer());
+  remember(name, bytes);
+  return bytes;
 }
 
 export async function blobExists(name: string): Promise<boolean> {
+  if (memory.has(name)) return true;
   const store = storage();
   if (!store) return false;
   const { data, error } = await store.exists(name);
@@ -103,6 +146,7 @@ export async function listBlobs(): Promise<BlobEntry[]> {
 export async function removeBlobs(names: string[]): Promise<void> {
   const store = storage();
   if (!store || names.length === 0) return;
+  for (const name of names) forget(name);
   for (let start = 0; start < names.length; start += 100) {
     await store.remove(names.slice(start, start + 100));
   }

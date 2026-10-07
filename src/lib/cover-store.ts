@@ -17,8 +17,17 @@ const CARD_SUFFIX = ".card.webp";
 const DETAIL_SUFFIX = ".detail.webp";
 /** Supabase's free plan holds 1 GB in all; leave room for everything else in it. */
 const CACHE_BYTE_BUDGET = Number(process.env.COVER_CACHE_BYTES) || 700 * 1024 * 1024;
-const MAX_CONCURRENT_JOBS = 3;
-const MAINTENANCE_EVERY_WRITES = 16;
+/**
+ * A job is mostly waiting — on Notion's file host, then on three uploads to Supabase
+ * Storage — not computing. Three at a time suited the local disk; against the network it
+ * made a new gallery's first screen of covers trickle in for minutes.
+ */
+const MAX_CONCURRENT_JOBS = 8;
+/**
+ * Pruning lists the whole bucket. Every 16 writes meant a full listing every five covers
+ * while a new gallery's pictures were still being made.
+ */
+const MAINTENANCE_EVERY_WRITES = 300;
 
 /** Bigger than this and we keep pointing at Notion rather than hoarding the bytes. */
 const MAX_BYTES = 8 * 1024 * 1024;
