@@ -158,8 +158,15 @@ model GalleryView {
 model GalleryNotionCache {
   galleryId            String   @id
   gallery              Gallery  @relation(fields: [galleryId], references: [id], onDelete: Cascade)
+  /// Superseded by the compressed columns below and no longer read; new rows store "".
+  /// To be dropped once the owner approves removing the old copies from Supabase.
   dataSourceJson       String
   queryJson            String
+  /// The Notion responses as brotli-compressed JSON (lib/gallery-notion-cache.ts) — 945 KB
+  /// of JSON is ~42 KB here, one round trip to read or write instead of several hundred ms.
+  /// Null only on a row written before the change and not converted: it reads as no snapshot.
+  dataSourceJsonBr     Bytes?
+  queryJsonBr          Bytes?
   /// Kept during the migration from the original one-window cache. New reads use the
   /// explicit fresh/stale windows below, then this column can be removed safely later.
   expiresAt            DateTime

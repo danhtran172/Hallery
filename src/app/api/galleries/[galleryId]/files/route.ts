@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { isFullPage, type PageObjectResponse } from "@notionhq/client";
 import { db } from "@/lib/db";
 import { apiOwnerId, galleryOf } from "@/lib/auth/access";
-import { getGalleryNotionSnapshot, snapshotPage } from "@/lib/gallery-notion-cache";
+import { SNAPSHOT_META_SELECT, getGalleryNotionSnapshot, snapshotPage } from "@/lib/gallery-notion-cache";
 import { getNotionClient } from "@/lib/notion";
 import { propertyById } from "@/lib/page-properties";
 import { isSafePageId } from "@/lib/cover-store";
@@ -43,7 +43,10 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/gallerie
 
   const ownerId = await apiOwnerId();
   if (!ownerId) return new Response("Unauthorized", { status: 401 });
-  const gallery = await db.gallery.findFirst({ where: { id: galleryId, ...galleryOf(ownerId) }, include: { workspace: true } });
+  const gallery = await db.gallery.findFirst({
+    where: { id: galleryId, ...galleryOf(ownerId) },
+    include: { workspace: true, notionCache: { select: SNAPSHOT_META_SELECT } },
+  });
   if (!gallery) return new Response("Not found", { status: 404 });
 
   let file: FileEntry | null = null;
@@ -52,6 +55,7 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/gallerie
       galleryId,
       dataSourceId: gallery.notionDataSourceId,
       accessToken: gallery.workspace.accessToken,
+      meta: gallery.notionCache,
     });
     file = fileAt(snapshotPage(snapshot, pageId), propertyId, index);
   } catch {

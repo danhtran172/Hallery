@@ -20,7 +20,7 @@ import { buildItemFields } from "@/lib/item-fields";
 import { imageSlotFor } from "@/lib/cover-write";
 import { createDefaultCardLayout, isRoundCover, parseCardLayout, resolveCardLayout } from "@/lib/card-layout";
 import { parseGalleryConfig, resolveCoverUrl, resolveDetailCoverShape, resolveDetailWidth } from "@/lib/notion-cover";
-import { coverFileExists, coverSourceFingerprint, storedCoverDetailUrl, storedCoverUrl } from "@/lib/cover-store";
+import { coverSourceFingerprint, storedCoverDetailUrl, storedCoverUrl } from "@/lib/cover-store";
 import { buildButtonConfigs, buildRelationLinks } from "@/lib/render-context";
 import type { RenderContext } from "@/lib/property-render";
 import { ItemDetail } from "./item-detail";
@@ -143,8 +143,10 @@ export async function ItemDetailView({
     : coverSourceUrl
       ? coverSourceFingerprint(coverSourceUrl)
       : null;
+  // Pruning clears a row's file name before deleting the file, so the row alone says the
+  // copy exists — asking Storage again cost every item ~0.3-0.7 s.
   const localDetailUrl =
-    cached?.detailFile && sourceKey && cached.thumbnailSource === sourceKey && (await coverFileExists(cached.detailFile))
+    cached?.detailFile && sourceKey && cached.thumbnailSource === sourceKey
       ? storedCoverDetailUrl(pageId, cached.checkedAt.getTime(), cached.detailFile)
       : null;
 

@@ -339,11 +339,13 @@ Workspace          → accessToken (⚠ plaintext, xem mục 5), ownerId (uuid �
 Profile (profiles) → username, normalized_username, email, role, status, onboarding_state, signup_method, has_password
 AuthThrottle       → key, lastSentAt, failures, windowStart, hits   ·   AuthTicket → hash, kind, userId, sessionId, expiresAt
 Gallery            → notionDatabaseId, notionDataSourceId, displayConfig(JSON), autoAdded, parentGallery
-GalleryNotionCache → dataSourceJson, queryJson, freshUntil/staleUntil (tươi 60s, phục vụ cũ tới 24h)
+GalleryNotionCache → dataSourceJsonBr, queryJsonBr (JSON nén brotli, ~22× nhỏ hơn), freshUntil/staleUntil (tươi 60s, phục vụ cũ tới 24h)
+                     dataSourceJson/queryJson: bản text cũ, không còn đọc — chờ chủ dự án duyệt xoá cột
 PropertyConfig     → notionPropertyId/Name/Type, resolvedType, displayConfig(JSON),
                      detailDisplayConfig(JSON), sortOrder, disabled, isMissing
 CategoryAxis       → notionPropertyId, sourceType, sortOrder
-PageImageCache     → notionPageId, imageUrl, expiresAt, storedFile, thumbnailFile, thumbnailSource
+PageImageCache     → notionPageId, imageUrl, expiresAt, storedFile, thumbnailFile, cardFile, detailFile, thumbnailSource
+                     (pruning xoá tên file khỏi dòng trước khi xoá file → dòng luôn đúng, không cần hỏi Storage)
 CoverPosition      → galleryId + notionPageId, posX, posY
 ```
 

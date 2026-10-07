@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import sharp from "sharp";
-import { blobExists, getBlob, listBlobs, putBlob, removeBlobs } from "@/lib/blob-store";
+import { getBlob, listBlobs, putBlob, removeBlobs } from "@/lib/blob-store";
+import { db } from "@/lib/db";
 
 /**
  * Hallery's own copies of cover images, kept in Supabase Storage (see `blob-store.ts`).
@@ -134,7 +135,27 @@ async function pruneCoverCache() {
     total -= file.size;
     if (total <= CACHE_BYTE_BUDGET) break;
   }
+  // The rows forget an evicted file before it goes, so a row naming a file can be trusted
+  // without asking Storage (~0.3-0.7 s) whether it is still there. Rows first: a removal
+  // that then fails leaves only an unnamed file, which a later prune collects.
+  try {
+    await forgetEvictedFiles(evict);
+  } catch {
+    return;
+  }
   await removeBlobs(evict).catch(() => undefined);
+}
+
+async function forgetEvictedFiles(names: string[]) {
+  for (let start = 0; start < names.length; start += 1000) {
+    const chunk = names.slice(start, start + 1000);
+    await db.$transaction([
+      db.pageImageCache.updateMany({ where: { storedFile: { in: chunk } }, data: { storedFile: null } }),
+      db.pageImageCache.updateMany({ where: { thumbnailFile: { in: chunk } }, data: { thumbnailFile: null } }),
+      db.pageImageCache.updateMany({ where: { cardFile: { in: chunk } }, data: { cardFile: null } }),
+      db.pageImageCache.updateMany({ where: { detailFile: { in: chunk } }, data: { detailFile: null } }),
+    ]);
+  }
 }
 
 /** Reads one stored file; a missing or evicted one is null, never an error. */
@@ -359,12 +380,6 @@ export async function readCoverCard(filename: string): Promise<Buffer | null> {
 export async function readCoverDetail(filename: string): Promise<Buffer | null> {
   if (filename !== path.basename(filename) || !filename.endsWith(DETAIL_SUFFIX)) return null;
   return readCoverFile(filename);
-}
-
-/** Lets a server-rendered Detail fall back to its source before referencing an LRU-evicted file. */
-export async function coverFileExists(filename: string): Promise<boolean> {
-  if (filename !== path.basename(filename)) return false;
-  return blobExists(filename).catch(() => false);
 }
 
 /** A derivative may only live under its own page's cache namespace. */

@@ -6,6 +6,8 @@ import {
   type QueryDataSourceResponse,
 } from "@notionhq/client";
 import { after } from "next/server";
+import { promisify } from "node:util";
+import { brotliCompress, brotliDecompressSync, constants as zlibConstants } from "node:zlib";
 import { db } from "@/lib/db";
 import { getNotionClient } from "@/lib/notion";
 import { NotionAccessError, classifyNotionError, type NotionProblem } from "@/lib/notion-errors";
@@ -42,7 +44,7 @@ const MIN_REQUEST_GAP_MS = 340;
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** One Notion crawl per Gallery at a time. SQLite remains the durable cache. */
+/** One Notion crawl per Gallery at a time. Postgres remains the durable cache. */
 const refreshesInFlight = new Map<string, Promise<GalleryNotionSnapshot>>();
 const deltaSyncsInFlight = new Map<string, Promise<GallerySyncResult>>();
 
@@ -102,10 +104,30 @@ function buildSnapshot(
   return { dataSourceRes, queryRes, pages, pageById: new Map(pages.map((page) => [page.id, page])), syncProblem };
 }
 
-function parseSnapshot(dataSourceJson: string, queryJson: string): Pick<GalleryNotionSnapshot, "dataSourceRes" | "queryRes"> {
+const brotli = promisify(brotliCompress);
+
+/**
+ * A Notion response as stored: brotli-compressed JSON. Supabase is a network hop away and a
+ * 290-item snapshot is 945 KB of JSON — ~300 ms to read and ~130 ms to write back on every
+ * item save. Compressed it is ~42 KB, about one round trip either way. Quality 5 takes ~8 ms
+ * for that snapshot; higher qualities save a few KB for several times the CPU.
+ */
+async function packJson(value: unknown): Promise<Uint8Array<ArrayBuffer>> {
+  const json = Buffer.from(JSON.stringify(value), "utf8");
+  const packed = await brotli(json, {
+    params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5, [zlibConstants.BROTLI_PARAM_SIZE_HINT]: json.length },
+  });
+  return new Uint8Array(packed);
+}
+
+function unpackJson<T>(packed: Uint8Array): T {
+  return JSON.parse(brotliDecompressSync(packed).toString("utf8")) as T;
+}
+
+function parseSnapshot(dataSource: Uint8Array, query: Uint8Array): Pick<GalleryNotionSnapshot, "dataSourceRes" | "queryRes"> {
   return {
-    dataSourceRes: JSON.parse(dataSourceJson) as GetDataSourceResponse,
-    queryRes: JSON.parse(queryJson) as QueryDataSourceResponse,
+    dataSourceRes: unpackJson<GetDataSourceResponse>(dataSource),
+    queryRes: unpackJson<QueryDataSourceResponse>(query),
   };
 }
 
@@ -141,11 +163,13 @@ async function loadParsedSnapshot(
 
   const row = await db.galleryNotionCache.findUnique({
     where: { galleryId },
-    select: { dataSourceJson: true, queryJson: true, updatedAt: true },
+    select: { dataSourceJsonBr: true, queryJsonBr: true, updatedAt: true },
   });
-  if (!row) return null;
+  // A row from before compression that was never converted: as good as none, so the
+  // caller crawls Notion and the row is rewritten in the new form.
+  if (!row?.dataSourceJsonBr || !row.queryJsonBr) return null;
   try {
-    const parsed = parseSnapshot(row.dataSourceJson, row.queryJson);
+    const parsed = parseSnapshot(row.dataSourceJsonBr, row.queryJsonBr);
     const snapshot = buildSnapshot(parsed.dataSourceRes, parsed.queryRes, syncProblem);
     rememberParsed(galleryId, row.updatedAt.getTime(), snapshot);
     return snapshot;
@@ -230,18 +254,9 @@ export async function getGalleryNotionSnapshot({
 
 /**
  * The stored snapshot as it is, without ever calling Notion — for looking things up in
- * another Gallery (a relation's titles) where waiting on a crawl is not worth it.
+ * another Gallery (a relation's titles) where waiting on a crawl is not worth it. Takes the
+ * row's version from the caller's own query, so a memoised snapshot costs no query at all.
  */
-export async function peekGalleryNotionSnapshot(galleryId: string): Promise<GalleryNotionSnapshot | null> {
-  const meta = await db.galleryNotionCache.findUnique({
-    where: { galleryId },
-    select: { updatedAt: true, lastSyncError: true },
-  });
-  if (!meta) return null;
-  return peekKnownSnapshot(galleryId, meta);
-}
-
-/** The same, for a caller that already read the row's version — no query at all when memoised. */
 export function peekKnownSnapshot(
   galleryId: string,
   meta: { updatedAt: Date; lastSyncError: string | null },
@@ -300,14 +315,17 @@ async function fetchAndStoreGalleryNotionSnapshot({
     const snapshot = buildSnapshot(dataSourceRes, queryRes, null);
     const now = Date.now();
     const freshUntil = new Date(now + FRESH_TTL_MS);
+    const [dataSourceJsonBr, queryJsonBr] = await Promise.all([packJson(dataSourceRes), packJson(queryRes)]);
 
     const stored = await db.galleryNotionCache.upsert({
       select: { updatedAt: true },
       where: { galleryId },
       create: {
         galleryId,
-        dataSourceJson: JSON.stringify(dataSourceRes),
-        queryJson: JSON.stringify(queryRes),
+        dataSourceJson: "",
+        queryJson: "",
+        dataSourceJsonBr,
+        queryJsonBr,
         expiresAt: freshUntil,
         freshUntil,
         staleUntil: new Date(now + STALE_TTL_MS),
@@ -316,8 +334,8 @@ async function fetchAndStoreGalleryNotionSnapshot({
         lastSyncError: null,
       },
       update: {
-        dataSourceJson: JSON.stringify(dataSourceRes),
-        queryJson: JSON.stringify(queryRes),
+        dataSourceJsonBr,
+        queryJsonBr,
         expiresAt: freshUntil,
         freshUntil,
         staleUntil: new Date(now + STALE_TTL_MS),
@@ -470,9 +488,21 @@ async function rewriteSnapshot(
   } | null,
 ): Promise<{ written: boolean; changed: boolean }> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const meta = await db.galleryNotionCache.findUnique({ where: { galleryId }, select: { updatedAt: true } });
-    if (!meta) return { written: false, changed: false };
-    const snapshot = await loadParsedSnapshot(galleryId, meta.updatedAt.getTime(), null);
+    // First against the version this server already holds parsed — almost always the current
+    // one, and it saves a round trip on every save. A stale guess only fails the guarded
+    // update below, and the retry reads the row.
+    const memo = attempt === 0 ? parsedSnapshots.get(galleryId) : undefined;
+    let version: Date;
+    let snapshot: GalleryNotionSnapshot | null;
+    if (memo) {
+      version = new Date(memo.version);
+      snapshot = memo.snapshot;
+    } else {
+      const meta = await db.galleryNotionCache.findUnique({ where: { galleryId }, select: { updatedAt: true } });
+      if (!meta) return { written: false, changed: false };
+      version = meta.updatedAt;
+      snapshot = await loadParsedSnapshot(galleryId, version.getTime(), null);
+    }
     if (!snapshot) return { written: false, changed: false };
 
     const next = edit(snapshot);
@@ -481,9 +511,9 @@ async function rewriteSnapshot(
 
     try {
       const stored = await db.galleryNotionCache.update({
-        where: { galleryId, updatedAt: meta.updatedAt },
+        where: { galleryId, updatedAt: version },
         data: {
-          ...(next.results ? { queryJson: JSON.stringify(queryRes) } : {}),
+          ...(next.results ? { queryJsonBr: await packJson(queryRes) } : {}),
           ...next.data,
           lastSyncError: null,
         },

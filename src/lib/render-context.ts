@@ -1,7 +1,12 @@
 import { isFullDataSource, type DataSourceObjectResponse, type PageObjectResponse } from "@notionhq/client";
 import { db } from "@/lib/db";
 import { parseDisplayConfig } from "@/lib/display-config";
-import { getGalleryNotionSnapshot, normalizeNotionId, peekGalleryNotionSnapshot } from "@/lib/gallery-notion-cache";
+import {
+  SNAPSHOT_META_SELECT,
+  getGalleryNotionSnapshot,
+  normalizeNotionId,
+  peekKnownSnapshot,
+} from "@/lib/gallery-notion-cache";
 import { parseNativeButton, type NativeButtonConfig } from "@/lib/native-button";
 import { getPageTitle, getTitlePropertyName } from "@/lib/notion-schema";
 import { notionPageUrl } from "@/lib/notion-url";
@@ -50,18 +55,29 @@ export async function buildRelationLinks({
       deletedAt: null,
       notionDataSourceId: { in: [...new Set(targets.map((target) => target.dataSourceId))] },
     },
-    include: { workspace: { select: { accessToken: true } } },
+    include: { workspace: { select: { accessToken: true } }, notionCache: { select: SNAPSHOT_META_SELECT } },
   });
 
+  // All at once, from the versions just read: in turn, each linked gallery cost the page
+  // its own lookup of that version first.
+  const snapshots = await Promise.all(
+    galleries.map((gallery) =>
+      crawl
+        ? getGalleryNotionSnapshot({
+            galleryId: gallery.id,
+            dataSourceId: gallery.notionDataSourceId,
+            accessToken: gallery.workspace.accessToken,
+            meta: gallery.notionCache,
+          }).catch(() => null)
+        : gallery.notionCache
+          ? peekKnownSnapshot(gallery.id, gallery.notionCache).catch(() => null)
+          : null,
+    ),
+  );
+
   const links: Record<string, RelationLink> = {};
-  for (const gallery of galleries) {
-    const snapshot = crawl
-      ? await getGalleryNotionSnapshot({
-          galleryId: gallery.id,
-          dataSourceId: gallery.notionDataSourceId,
-          accessToken: gallery.workspace.accessToken,
-        }).catch(() => null)
-      : await peekGalleryNotionSnapshot(gallery.id);
+  for (const [index, gallery] of galleries.entries()) {
+    const snapshot = snapshots[index];
     if (!snapshot || !isFullDataSource(snapshot.dataSourceRes)) continue;
     const titleProperty = getTitlePropertyName(snapshot.dataSourceRes.properties);
     for (const id of wanted) {

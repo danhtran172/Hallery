@@ -13,7 +13,12 @@ import {
 import { db } from "@/lib/db";
 import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import { parseDisplayConfig } from "@/lib/display-config";
-import { getGalleryNotionSnapshot, patchGalleryNotionSnapshot, snapshotPage } from "@/lib/gallery-notion-cache";
+import {
+  SNAPSHOT_META_SELECT,
+  getGalleryNotionSnapshot,
+  patchGalleryNotionSnapshot,
+  snapshotPage,
+} from "@/lib/gallery-notion-cache";
 import { buildItemFields, defaultFormLayout, type FieldData } from "@/lib/item-fields";
 import {
   TITLE_FIELD_ID,
@@ -251,6 +256,7 @@ async function loadGalleryRow(galleryId: string) {
       workspace: true,
       propertyConfigs: true,
       views: { orderBy: { sortOrder: "asc" }, select: { id: true, layoutConfig: true } },
+      notionCache: { select: SNAPSHOT_META_SELECT },
     },
   });
 }
@@ -269,6 +275,7 @@ async function loadGallery(galleryId: string): Promise<LoadedGallery | null> {
     galleryId,
     dataSourceId: row.notionDataSourceId,
     accessToken: row.workspace.accessToken,
+    meta: row.notionCache,
   });
   if (!isFullDataSource(snapshot.dataSourceRes)) return null;
   const dataSource = snapshot.dataSourceRes;

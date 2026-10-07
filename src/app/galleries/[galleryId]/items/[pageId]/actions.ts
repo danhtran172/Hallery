@@ -23,7 +23,12 @@ import {
 } from "@/lib/cover-write";
 import { db } from "@/lib/db";
 import { currentOwnerId, galleryOf } from "@/lib/auth/access";
-import { getGalleryNotionSnapshot, patchGalleryNotionSnapshot, snapshotPage } from "@/lib/gallery-notion-cache";
+import {
+  SNAPSHOT_META_SELECT,
+  getGalleryNotionSnapshot,
+  patchGalleryNotionSnapshot,
+  snapshotPage,
+} from "@/lib/gallery-notion-cache";
 import { getNotionClient } from "@/lib/notion";
 import { FORM_FIELD_MANIFEST, buildPropertyUpdate, isUnchangedValue } from "@/lib/notion-write";
 import { CONTENT_IMAGE, PAGE_COVER, PROPERTY_PREFIX, parseGalleryConfig } from "@/lib/notion-cover";
@@ -96,7 +101,11 @@ export async function saveItem(
   const ownerId = await currentOwnerId();
   const gallery = await db.gallery.findFirst({
     where: { id: galleryId, ...galleryOf(ownerId) },
-    include: { workspace: true, views: { select: { layoutConfig: true } } },
+    include: {
+      workspace: true,
+      views: { select: { layoutConfig: true } },
+      notionCache: { select: SNAPSHOT_META_SELECT },
+    },
   });
   if (!gallery) return { error: "Gallery không còn tồn tại." };
   const notion = getNotionClient(gallery.workspace.accessToken);
@@ -109,6 +118,7 @@ export async function saveItem(
       galleryId,
       dataSourceId: gallery.notionDataSourceId,
       accessToken: gallery.workspace.accessToken,
+      meta: gallery.notionCache,
     });
     current = snapshotPage(snapshot, pageId);
     if (isFullDataSource(snapshot.dataSourceRes)) dataSource = snapshot.dataSourceRes;

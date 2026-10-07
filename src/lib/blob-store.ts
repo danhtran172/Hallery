@@ -115,14 +115,6 @@ export async function getBlob(name: string): Promise<Buffer | null> {
   return bytes;
 }
 
-export async function blobExists(name: string): Promise<boolean> {
-  if (memory.has(name)) return true;
-  const store = storage();
-  if (!store) return false;
-  const { data, error } = await store.exists(name);
-  return !error && data;
-}
-
 export type BlobEntry = { name: string; size: number; usedAt: number };
 
 /** Every stored file with its size and last use, for pruning to a byte budget. */
