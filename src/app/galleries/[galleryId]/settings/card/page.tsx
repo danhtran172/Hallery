@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { SettingsHeader } from "@/components/settings-header";
 import { notFound } from "next/navigation";
-import { isFullDataSource, isFullPage } from "@notionhq/client";
+import { isFullDataSource, isFullPage, type PageObjectResponse } from "@notionhq/client";
 import { db } from "@/lib/db";
 import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import { getGalleryNotionSnapshot, type GalleryNotionSnapshot } from "@/lib/gallery-notion-cache";
-import { getPageTitle, getTitlePropertyName } from "@/lib/notion-schema";
+import { getPageIcon, getPageTitle, getTitlePropertyName } from "@/lib/notion-schema";
 import {
   arrangementsFor,
   cardEligibleProperties,
@@ -19,13 +19,15 @@ import {
   listImagePropertyNames,
   parseGalleryConfig,
   resolveCoverUrl,
+  resolveCardsPerRow,
   resolveDetailCoverShape,
   resolveDetailWidth,
   resolveFormCoverShape,
   listUploadTargetNames,
 } from "@/lib/notion-cover";
-import { plainTextValue } from "@/lib/property-text";
 import { parseFormDefaults } from "@/lib/create-form";
+import { buildRelationLinks } from "@/lib/render-context";
+import type { RelationLink } from "@/lib/property-render";
 import { ensureGalleryViews, parseViewLayoutConfig, viewTypeOf } from "@/lib/gallery-view";
 import { isNotionAccessError } from "@/lib/notion-errors";
 import { CardLayoutEditor, type PreviewRecord } from "./card-layout-editor";
@@ -93,6 +95,17 @@ export default async function CardLayoutSettingsPage({
     throw error;
   });
   const preview = snapshot ? loadPreviewItems(snapshot) : EMPTY_PREVIEW;
+  // Relation names come only from snapshots already cached, as on the Gallery grid — the
+  // preview never waits on a linked table being fetched.
+  const previewRelations: Record<string, RelationLink> =
+    snapshot && preview.pages.length > 0
+      ? await buildRelationLinks({
+          workspaceId: gallery.workspaceId,
+          dataSource: isFullDataSource(snapshot.dataSourceRes) ? snapshot.dataSourceRes : null,
+          pages: preview.pages,
+          crawl: false,
+        }).catch(() => ({}))
+      : {};
 
   return (
     <div className="flex w-full flex-1 flex-col px-5 py-6 sm:px-8">
@@ -141,14 +154,24 @@ export default async function CardLayoutSettingsPage({
           initialCoverSource={viewConfig.coverSource ?? PAGE_COVER}
           imageProperties={preview.imageProperties}
           previewItems={preview.items}
+          previewRelations={previewRelations}
+          cardsPerRow={resolveCardsPerRow(viewConfig)}
         />
       )}
     </div>
   );
 }
 
+/**
+ * How many sample items the preview carries. Each one ships its raw Notion values to the
+ * browser so the preview renders exactly as a card does, so this stays small.
+ */
+const PREVIEW_ITEM_LIMIT = 24;
+
 type PreviewData = {
   items: PreviewRecord[];
+  /** The sampled pages themselves, for resolving their relations on the server. */
+  pages: PageObjectResponse[];
   /** Files/URL properties that could serve as a cover — the source picker's options. */
   imageProperties: string[];
   /** Files properties, the only ones an upload can be written into. */
@@ -156,6 +179,7 @@ type PreviewData = {
 };
 const EMPTY_PREVIEW: PreviewData = {
   items: [],
+  pages: [],
   imageProperties: [],
   uploadProperties: [],
 };
@@ -166,23 +190,21 @@ function loadPreviewItems(snapshot: GalleryNotionSnapshot): PreviewData {
     const titleProperty = "properties" in dataSource ? getTitlePropertyName(dataSource.properties) : null;
     const imageProperties = isFullDataSource(dataSource) ? listImagePropertyNames(dataSource) : [];
     const coverSources = [PAGE_COVER, ...imageProperties.map((name) => `property:${name}`)];
-    const items = query.results
+    const pages = query.results
       .filter(isFullPage)
       .sort(() => Math.random() - 0.5)
-      .slice(0, 50)
-      .map((page) => {
-        const values: Record<string, string> = {};
-        for (const value of Object.values(page.properties)) values[value.id] = plainTextValue(value);
-        return {
-          pageId: page.id,
-          title: getPageTitle(page, titleProperty),
-          values,
-          coverUrls: Object.fromEntries(coverSources.map((source) => [source, resolveCoverUrl(page, source)])),
-        };
-      });
+      .slice(0, PREVIEW_ITEM_LIMIT);
+    const items = pages.map((page) => ({
+      pageId: page.id,
+      title: getPageTitle(page, titleProperty),
+      icon: getPageIcon(page),
+      values: Object.fromEntries(Object.values(page.properties).map((value) => [value.id, value])),
+      coverUrls: Object.fromEntries(coverSources.map((source) => [source, resolveCoverUrl(page, source)])),
+    }));
 
     return {
       items,
+      pages,
       imageProperties,
       uploadProperties: isFullDataSource(dataSource) ? listUploadTargetNames(dataSource) : [],
     };

@@ -135,7 +135,7 @@ export function GalleryCard({
 }
 
 /** An emoji icon as text; an image icon as a picture rather than its URL spelled out. */
-function CardIcon({ icon }: { icon: string | null }) {
+export function CardIcon({ icon }: { icon: string | null }) {
   if (!icon) return null;
   if (!/^https?:\/\//.test(icon)) return <span className="text-lg leading-none">{icon}</span>;
   return (

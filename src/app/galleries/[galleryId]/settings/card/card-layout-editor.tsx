@@ -33,6 +33,7 @@ import {
   unmergeBoxes,
   type ArrangementId,
   type CardField,
+  type CardKind,
   type CardLayout,
   type CoverOrientation,
   type FrameAlign,
@@ -48,7 +49,11 @@ import {
   PROPERTY_PREFIX,
 } from "@/lib/notion-cover";
 import { parseDisplayConfig, type DisplayConfig } from "@/lib/display-config";
-import { BUTTON_COLOR_CLASSES, parseNativeButton } from "@/lib/native-button";
+import { parseNativeButton, type NativeButtonConfig } from "@/lib/native-button";
+import { halleryButtonValue, type PagePropertyValue } from "@/lib/page-properties";
+import type { RelationLink, RenderContext } from "@/lib/property-render";
+import { PropertyValue } from "@/components/property-value";
+import { CardIcon } from "@/components/gallery-card";
 import { applyDrop, findLayoutField, placeField, setFieldLabel } from "@/lib/card-layout-edit";
 import { PROPERTY_SEARCH_PLACEHOLDER, matchesPropertySearch, splitButtons } from "@/lib/property-search";
 import { ButtonEditorDialog, NewButtonButton } from "@/components/button-editor";
@@ -66,9 +71,61 @@ export type CoverShape = { aspect: CoverOrientation; ratio: string };
 export type PreviewRecord = {
   pageId: string;
   title: string;
-  values: Record<string, string>;
+  icon: string | null;
+  /** Raw Notion values by property id, so the preview renders them exactly as a card does. */
+  values: Record<string, PagePropertyValue>;
   coverUrls: Record<string, string | null>;
 };
+
+/**
+ * The width a card of this kind gets on the Gallery, for a Gallery as wide as `contentWidth`.
+ * Mirrors `.gallery-grid` in globals.css: the same column caps at the same container widths,
+ * and the same gaps. The settings page sits in the same frame with the same padding as the
+ * Gallery, so its width stands in for the Gallery's.
+ */
+function galleryCardWidth(contentWidth: number, cardsPerRow: number, kind: CardKind): number {
+  const cap = contentWidth <= 619 ? 2 : contentWidth <= 859 ? 3 : contentWidth <= 1099 ? 4 : Infinity;
+  const cols = Math.min(cardsPerRow, cap);
+  const gap = contentWidth <= 619 ? 14 : 20;
+  const base = (contentWidth - (cols - 1) * gap) / cols;
+  return Math.min(contentWidth, base * CARD_WIDTH_FACTOR[kind]);
+}
+
+/**
+ * The content-box width of an element, kept current as it resizes. Null until measured.
+ * `adjust` corrects the measurement at the moment it is taken.
+ */
+function useContentWidth<T extends HTMLElement>(adjust?: (width: number) => number) {
+  const ref = useRef<T>(null);
+  const [width, setWidth] = useState<number | null>(null);
+  const adjustRef = useRef(adjust);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const measured = entry.contentRect.width;
+      setWidth(adjustRef.current ? adjustRef.current(measured) : measured);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
+/**
+ * This screen's width as the Gallery would have it. A Gallery is long enough to scroll and
+ * this screen usually is not, so the Gallery loses a page scrollbar's width that this one
+ * still has.
+ */
+function asGalleryWidth(width: number): number {
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:absolute;top:-999px;width:100px;height:100px;overflow-y:scroll";
+  document.body.append(probe);
+  const scrollbar = probe.offsetWidth - probe.clientWidth;
+  probe.remove();
+  const current = window.innerWidth - document.documentElement.clientWidth;
+  return width - Math.max(0, scrollbar - current);
+}
 
 /** The three things this screen arranges. They share a format and an editor, nothing else. */
 export type ViewMode = "gallery" | "detail" | "form";
@@ -113,6 +170,8 @@ export function CardLayoutEditor({
   imageProperties,
   uploadProperties,
   previewItems,
+  previewRelations,
+  cardsPerRow,
   initialMode,
   tableView,
 }: {
@@ -136,6 +195,10 @@ export function CardLayoutEditor({
   imageProperties: string[];
   uploadProperties: string[];
   previewItems: PreviewRecord[];
+  /** Titles and links for the relations on the sampled items. */
+  previewRelations: Record<string, RelationLink>;
+  /** The view's cards per row, which decides how wide a card really is. */
+  cardsPerRow: number;
 }) {
   const [mode, setMode] = useState<ViewMode>(
     tableView && (initialMode ?? "gallery") === "gallery" ? "detail" : (initialMode ?? "gallery"),
@@ -295,6 +358,42 @@ export function CardLayoutEditor({
   const cardKind = cardKindOf(layout.arrangement, shape.aspect, layout.extended);
   const byId = useMemo(() => new Map(properties.map((p) => [p.notionPropertyId, p])), [properties]);
 
+  // What each property is drawn with in the open view: this session's edits, else what is
+  // stored — a detail with nothing of its own falls back to the card's, as it does live.
+  const effectiveConfigs = useMemo(() => {
+    const result: Record<string, DisplayConfig> = {};
+    for (const p of properties) {
+      const stored = detailMode ? p.detailDisplayConfig || p.displayConfig : p.displayConfig;
+      result[p.notionPropertyId] = configs[p.notionPropertyId] ?? parseDisplayConfig(stored);
+    }
+    return result;
+  }, [properties, configs, detailMode]);
+
+  // Native buttons as the Gallery resolves them (own label → renamed → Notion name).
+  const buttons = useMemo(() => {
+    const result: Record<string, NativeButtonConfig> = {};
+    for (const p of properties) {
+      if (p.notionPropertyType !== "button") continue;
+      const config = parseNativeButton(parseDisplayConfig(p.displayConfig).button);
+      if (!config) continue;
+      result[p.notionPropertyId] = {
+        ...config,
+        label: config.label || effectiveConfigs[p.notionPropertyId]?.nameOverride?.trim() || p.notionPropertyName,
+      };
+    }
+    return result;
+  }, [properties, effectiveConfigs]);
+
+  const [formRef, contentWidth] = useContentWidth<HTMLFormElement>(asGalleryWidth);
+  // A detail is sized in pixels and the form is a popup; only the card follows the grid.
+  const previewWidth = detailMode
+    ? detailWidth
+    : formMode
+      ? FORM_PREVIEW_WIDTH
+      : contentWidth
+        ? galleryCardWidth(contentWidth, cardsPerRow, cardKind)
+        : 340 * CARD_WIDTH_FACTOR[cardKind];
+
   const placed = useMemo(() => {
     const ids = new Set<string>(layout.overlay.map((f) => f.id));
     const walk = (grid: Grid) => {
@@ -387,6 +486,7 @@ export function CardLayoutEditor({
     rawSelected && detailMode
       ? { ...rawSelected, displayConfig: rawSelected.detailDisplayConfig || rawSelected.displayConfig }
       : rawSelected;
+  const selectedConfig = rawSelected ? (effectiveConfigs[rawSelected.notionPropertyId] ?? {}) : {};
   const selectedField = selected ? findLayoutField(layout, selected) : null;
   const buttonProperty = buttonDialog ? (byId.get(buttonDialog) ?? null) : null;
   const selectProperty = (id: string) => {
@@ -398,6 +498,7 @@ export function CardLayoutEditor({
 
   return (
     <form
+      ref={formRef}
       action={formAction}
       onSubmit={() => setSubmitted(signature)}
       className="flex flex-col gap-4 pb-20 lg:h-[calc(100dvh-12rem)] lg:min-h-[32rem] lg:flex-row lg:pb-2"
@@ -514,9 +615,17 @@ export function CardLayoutEditor({
                     : null
                 }
                 title={recordPreview ? (previewItem?.title ?? "Item mẫu") : "Item mẫu"}
+                icon={recordPreview ? (previewItem?.icon ?? null) : null}
                 byId={byId}
                 values={recordPreview ? (previewItem?.values ?? {}) : {}}
-                configs={configs}
+                configs={effectiveConfigs}
+                context={{
+                  galleryId,
+                  pageId: (recordPreview && previewItem?.pageId) || "",
+                  surface: detailMode ? "detail" : "card",
+                  relations: previewRelations,
+                  buttons,
+                }}
                 selected={selected}
                 onSelect={selectProperty}
                 onRemove={(id) => {
@@ -525,9 +634,12 @@ export function CardLayoutEditor({
                   setEditingLayout(true);
                 }}
                 cardKind={cardKind}
-                // A detail is sized in pixels, not in cards-per-row, so the preview shows
-                // its real width rather than a thumbnail's multiple.
-                widthOverride={detailMode ? detailWidth : formMode ? FORM_PREVIEW_WIDTH : undefined}
+                widthOverride={previewWidth}
+                widthNote={
+                  mode === "gallery"
+                    ? `Rộng ${Math.round(previewWidth)}px — bằng card thật trên Gallery ở cỡ cửa sổ này`
+                    : undefined
+                }
                 // The form previews as inputs, since that is what it will actually be.
                 asInputs={formMode}
                 shapeIsRound={isRoundCover(shape.aspect)}
@@ -586,6 +698,7 @@ export function CardLayoutEditor({
             <PropertyPanel
               key={`${mode}:${selected ?? "none"}`}
               property={selectedProperty}
+              config={selectedConfig}
               isTitle={selected === TITLE_FIELD_ID}
               showLabel={selectedField?.showLabel ?? true}
               onToggleLabel={() => selected && setShowLabel(selected, !(selectedField?.showLabel ?? true))}
@@ -1175,61 +1288,81 @@ type CanvasProps = {
   coverRatio: string;
   coverUrl: string | null;
   title: string;
+  /** The item's page icon, drawn above the text as the Gallery does. */
+  icon?: string | null;
   byId: Map<string, EditableCardProperty>;
-  values: Record<string, string>;
+  /** Raw Notion values by property id. */
+  values: Record<string, PagePropertyValue>;
+  /** The display config each property is drawn with. */
   configs: Record<string, DisplayConfig>;
+  /** What the real renderer needs. Links and buttons it draws are switched off here. */
+  context?: RenderContext;
   selected: string | null;
   onSelect: (id: string) => void;
   onRemove: (id: string) => void;
-  cardKind: "ngang" | "extra" | "doc";
-  /** Exact preview width in px, for views not measured in cards per row. */
+  cardKind: CardKind;
+  /** Exact card width in px. Without it, a card of `cardKind` on a 340px base. */
   widthOverride?: number;
+  /** One line under the card on what its width is based on. */
+  widthNote?: string;
   /** Draw fields as the inputs the form will render, not as values. */
   asInputs?: boolean;
   /** The active cover shape is a circle. */
   shapeIsRound?: boolean;
 };
 
+/**
+ * The card as the Gallery draws it — same paddings, type and value renderer — at the width it
+ * really gets. A canvas narrower than that scales the whole card down rather than squeezing
+ * it, so the proportions hold. Editing chrome lives in outlines and floating controls, which
+ * take no room of their own.
+ */
 export function CardCanvas(props: CanvasProps) {
-  const { layout, coverRatio, coverUrl, cardKind, widthOverride, shapeIsRound } = props;
+  const { layout, coverRatio, coverUrl, cardKind, widthOverride, widthNote, shapeIsRound, icon } = props;
   const spec = ARRANGEMENTS[layout.arrangement];
   const wide: boolean = spec.sideBySide;
   const regions: string[] = [...spec.regions];
+  const [frameRef, available] = useContentWidth<HTMLDivElement>();
+
+  const width = widthOverride ?? 340 * CARD_WIDTH_FACTOR[cardKind];
+  const scale = available ? Math.min(1, available / width) : 1;
 
   const cover = spec.cover === "none" ? null : (
     <div
-      // See the Card Detail: without self-start the row stretches this and the
-      // aspect-ratio stops holding.
-      className={`relative shrink-0 self-start overflow-hidden bg-stone-200 bg-cover bg-center ${
-        shapeIsRound ? "rounded-full" : ""
-      }`}
-      style={{
-        aspectRatio: coverRatio,
-        width: wide ? `${layout.ratio[0]}%` : "100%",
-        ...(coverUrl ? { backgroundImage: `url(${JSON.stringify(coverUrl)})` } : {}),
-      }}
+      // As on the Gallery: a top cover stretches across the card, a side one takes its share
+      // and keeps to the top so the row cannot stretch its aspect ratio away.
+      className={`relative shrink-0 ${wide ? "self-start" : "w-full"}`}
+      style={wide ? { width: `${layout.ratio[0]}%` } : undefined}
     >
-      <OverlayZone {...props} />
+      <div
+        className={`relative overflow-hidden bg-subtle bg-cover bg-center ${shapeIsRound ? "rounded-full" : ""}`}
+        style={{
+          aspectRatio: coverRatio,
+          ...(coverUrl ? { backgroundImage: `url(${JSON.stringify(coverUrl)})` } : {}),
+        }}
+      >
+        <OverlayZone {...props} />
+      </div>
     </div>
   );
 
-  // Same proportions the gallery uses, so the preview is a real preview.
-  const previewWidth = widthOverride ?? 340 * CARD_WIDTH_FACTOR[cardKind];
-
   return (
-    <div className="relative w-full" style={{ maxWidth: previewWidth }}>
-      <div className="overflow-hidden rounded-card border border-line bg-surface shadow-card">
+    <div ref={frameRef} className="flex w-full flex-col items-center gap-2">
+      <div
+        className="relative isolate flex shrink-0 flex-col overflow-hidden rounded-card bg-surface shadow-card ring-1 ring-line"
+        style={{ width, zoom: scale < 1 ? scale : undefined }}
+      >
         {wide ? (
           <>
             <div className="flex">
               {spec.cover === "left" && cover}
-              <div className="min-w-0 flex-1 px-1 py-1.5">
+              <div className="min-w-0 flex-1 p-3.5">
                 <RegionBlock {...props} regionId="main" />
               </div>
               {spec.cover === "right" && cover}
             </div>
             {regions.includes("below") && (
-              <div className="px-1 pb-1.5">
+              <div className="px-3.5 pb-3.5">
                 <RegionBlock {...props} regionId="below" />
               </div>
             )}
@@ -1237,15 +1370,25 @@ export function CardCanvas(props: CanvasProps) {
         ) : (
           <>
             {cover}
-            {regions.map((regionId) => (
-              <div key={regionId} className="px-1 py-1.5">
-                <RegionBlock {...props} regionId={regionId} />
+            {regions.length > 0 && (
+              <div className={`flex flex-col gap-2 ${cover ? "px-3.5 pt-3 pb-3.5" : "p-4"}`}>
+                <CardIcon icon={icon ?? null} />
+                {regions.map((regionId) => (
+                  <div key={regionId}>
+                    <RegionBlock {...props} regionId={regionId} />
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
           </>
         )}
       </div>
-
+      {(widthNote || scale < 1) && (
+        <p className="text-center text-[11px] text-faint">
+          {widthNote}
+          {scale < 1 && `${widthNote ? " · " : ""}thu nhỏ còn ${Math.round(scale * 100)}% cho vừa khung`}
+        </p>
+      )}
     </div>
   );
 }
@@ -1258,7 +1401,10 @@ function RegionBlock({ regionId, ...props }: CanvasProps & { regionId: string })
 
 function GridBlock({ grid, ...props }: CanvasProps & { grid: Grid }) {
   return (
-    <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${grid.cols}, minmax(0, 1fr))` }}>
+    <div
+      className="grid h-full gap-x-3 gap-y-1"
+      style={{ gridTemplateColumns: `repeat(${grid.cols}, minmax(0, 1fr))`, alignContent: grid.align ?? "start" }}
+    >
       {grid.boxes.map((box, index) => {
         // The root spans this cell, so rendering its folded child would make CSS Grid
         // place a stray placeholder in the next available slot.
@@ -1309,65 +1455,65 @@ function BoxSlot({
         gridColumn: colSpan > 1 ? `span ${colSpan}` : undefined,
         gridRow: rowSpan > 1 ? `span ${rowSpan}` : undefined,
       }}
-      className={`relative min-h-10 rounded border border-dashed px-0.5 py-1 ${
-        isOver ? "border-emerald-500 bg-brand-soft" : absorbed ? "border-line bg-canvas/70" : "border-line-strong"
+      // An outline, not a border: the box outline must not push the card's content around.
+      className={`relative min-w-0 rounded-md outline-1 -outline-offset-1 outline-dashed ${
+        isOver ? "bg-brand-soft outline-emerald-500" : absorbed ? "outline-line" : "outline-line-strong"
       }`}
     >
-      {box.fields.length === 0 && (
-        <span className="block px-1 text-[10px] text-faint">Kéo prop vào</span>
+      {box.fields.length === 0 ? (
+        <span className="block px-1.5 py-1 text-[10px] text-faint">Kéo prop vào</span>
+      ) : (
+        <FieldList fields={box.fields} {...props} />
       )}
-      <div className="flex flex-col gap-1">
-        {box.fields.map((field) => (
-          <FieldChip
-            key={field.id}
-            field={field}
-            property={props.byId.get(field.id) ?? null}
-            title={props.title}
-            value={props.values[field.id]}
-            asInput={props.asInputs}
-            config={props.configs[field.id]}
-            selected={props.selected === field.id}
-            onSelect={() => props.onSelect(field.id)}
-            onRemove={() => props.onRemove(field.id)}
-          />
-        ))}
-      </div>
-
     </div>
   );
 }
 
 function OverlayZone(props: CanvasProps) {
   const { setNodeRef, isOver } = useDroppable({ id: "zone:overlay" });
-  const { layout } = props;
+  const empty = props.layout.overlay.length === 0;
 
   return (
     <div
       ref={setNodeRef}
-      className={`absolute inset-x-0 bottom-0 flex flex-col gap-0.5 bg-gradient-to-t from-black/80 via-black/45 to-transparent p-1.5 ${
-        isOver ? "ring-1 ring-emerald-400" : ""
-      }`}
+      // The Gallery's own overlay: a scrim, and its text forced white.
+      className={`absolute inset-x-0 bottom-0 z-20 p-2 ${
+        empty
+          ? ""
+          : "bg-gradient-to-t from-black/75 via-black/40 to-transparent [&_dd]:text-white [&_dt]:!text-white/60 [&_p]:!text-white"
+      } ${isOver ? "ring-2 ring-emerald-400 ring-inset" : ""}`}
     >
-      {layout.overlay.length === 0 ? (
-        <span className="text-[10px] text-white/70">Đè lên ảnh · tối đa {MAX_OVERLAY_FIELDS}</span>
+      {empty ? (
+        <span className="rounded bg-black/45 px-1.5 py-0.5 text-[10px] text-white/80">
+          Đè lên ảnh · tối đa {MAX_OVERLAY_FIELDS}
+        </span>
       ) : (
-        layout.overlay.map((field) => (
-          <FieldChip
-            key={field.id}
-            field={field}
-            property={props.byId.get(field.id) ?? null}
-            title={props.title}
-            value={props.values[field.id]}
-            asInput={props.asInputs}
-            config={props.configs[field.id]}
-            selected={props.selected === field.id}
-            onSelect={() => props.onSelect(field.id)}
-            onRemove={() => props.onRemove(field.id)}
-            dark
-          />
-        ))
+        <FieldList fields={props.layout.overlay} {...props} />
       )}
     </div>
+  );
+}
+
+/** A box's fields, in the Gallery card's own list. */
+function FieldList({ fields, ...props }: CanvasProps & { fields: CardField[] }) {
+  return (
+    <dl className="flex min-w-0 flex-col gap-1 text-sm text-ink-soft">
+      {fields.map((field) => (
+        <FieldChip
+          key={field.id}
+          field={field}
+          property={props.byId.get(field.id) ?? null}
+          title={props.title}
+          value={props.values[field.id]}
+          config={props.configs[field.id]}
+          context={props.context}
+          asInput={props.asInputs}
+          selected={props.selected === field.id}
+          onSelect={() => props.onSelect(field.id)}
+          onRemove={() => props.onRemove(field.id)}
+        />
+      ))}
+    </dl>
   );
 }
 
@@ -1377,21 +1523,21 @@ function FieldChip({
   title,
   value,
   config,
+  context,
   selected,
   onSelect,
   onRemove,
-  dark,
   asInput,
 }: {
   field: CardField;
   property: EditableCardProperty | null;
   title: string;
-  value?: string;
+  value?: PagePropertyValue;
   config?: DisplayConfig;
+  context?: RenderContext;
   selected: boolean;
   onSelect: () => void;
   onRemove: () => void;
-  dark?: boolean;
   /** Preview this field as the input the form will draw, rather than as a value. */
   asInput?: boolean;
 }) {
@@ -1402,83 +1548,64 @@ function FieldChip({
   if (!isTitle && !property) return null;
 
   const name = config?.nameOverride?.trim() || property?.notionPropertyName || "";
-  const shown = isTitle ? title : value || "—";
-  const isUrl = property?.notionPropertyType === "url" && Boolean(value);
-  // A Notion button has no value to sample; draw the button Hallery will draw instead.
-  const nativeButton =
-    property?.notionPropertyType === "button" ? parseNativeButton(parseDisplayConfig(property.displayConfig).button) : null;
+  // A button has no value of its own to sample — Notion's is an empty shape, and a
+  // Hallery-only one has none at all — so it is drawn from that shape either way.
+  const shown =
+    value ?? (property?.notionPropertyType === "button" ? halleryButtonValue(property.notionPropertyId) : undefined);
 
   return (
-    <span
+    <div
       ref={setDropRef}
-      className={`flex w-full items-center gap-1 rounded border px-1 py-0.5 text-[11px] ${
-        selected ? "border-brand ring-1 ring-emerald-400" : isOver ? "border-emerald-500" : dark ? "border-white/25" : "border-line"
-      } ${isDragging ? "opacity-40" : ""} ${dark ? "bg-black/40 text-white" : "bg-surface text-ink"}`}
+      className={`group/field relative min-w-0 rounded ${
+        selected
+          ? "outline-2 outline-offset-1 outline-brand"
+          : isOver
+            ? "outline-2 outline-offset-1 outline-emerald-500"
+            : "hover:outline-1 hover:outline-offset-1 hover:outline-line-strong"
+      } ${isDragging ? "opacity-40" : ""}`}
     >
-      <span
+      <div
         ref={setNodeRef}
         {...listeners}
         {...attributes}
         onClick={onSelect}
-        className="flex min-w-0 flex-1 cursor-grab items-baseline gap-1 active:cursor-grabbing"
+        className="min-w-0 cursor-grab active:cursor-grabbing"
       >
         {asInput ? (
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className={`truncate ${dark ? "text-white/60" : "text-muted"}`}>
-              {isTitle ? "Tiêu đề" : name}
-            </span>
-            <span className="h-5 w-full rounded border border-line-strong bg-canvas" />
-          </span>
+          <div className="flex min-w-0 flex-col gap-1">
+            <span className="truncate text-xs text-muted">{isTitle ? "Tiêu đề" : name}</span>
+            <span className="block h-8 w-full rounded-lg border border-line-strong bg-canvas" />
+          </div>
+        ) : isTitle ? (
+          <p className="min-w-0 truncate font-medium text-ink" title={title}>
+            {title}
+          </p>
         ) : (
-          <>
-            {!isTitle && field.showLabel && (
-              <span className={`shrink-0 truncate ${dark ? "text-white/60" : "text-faint"}`}>{name}</span>
+          <div className="g-row">
+            {field.showLabel && (
+              <dt className="g-label" title={name}>
+                {name}
+              </dt>
             )}
-            {property?.notionPropertyType === "button" ? (
-              nativeButton ? (
-                <span
-                  className={`inline-flex min-w-0 shrink items-center gap-1 rounded-full px-2 py-0.5 font-medium ${
-                    BUTTON_COLOR_CLASSES[nativeButton.color ?? "default"]
-                  }`}
-                >
-                  {nativeButton.icon && <span aria-hidden="true">{nativeButton.icon}</span>}
-                  <span className="truncate">{nativeButton.label || name}</span>
-                </span>
-              ) : (
-                <span className="min-w-0 truncate rounded-full border border-dashed border-line-strong px-2 py-0.5 text-faint">
-                  {name} · chưa cấu hình
-                </span>
-              )
-            ) : isUrl ? (
-              <a
-                href={value}
-                target="_blank"
-                rel="noreferrer"
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={(event) => event.stopPropagation()}
-                className={
-                  config?.kind === "button"
-                    ? "shrink-0 rounded bg-brand px-2 py-1 font-medium text-on-brand hover:bg-brand-hover"
-                    : "min-w-0 flex-1 truncate text-brand-ink underline"
-                }
-              >
-                {config?.kind === "button" ? config.label || "Mở link" : value}
-              </a>
-            ) : (
-              <span className={`min-w-0 flex-1 truncate ${isTitle ? "font-semibold" : ""}`}>{shown}</span>
-            )}
-          </>
+            {/* The real renderer, switched off: a link or a button in the preview selects the
+                field like anything else instead of opening or running. */}
+            <dd className="g-value [&_*]:!pointer-events-none" inert>
+              {shown ? <PropertyValue value={shown} displayConfig={config} context={context} /> : <span className="text-faint">—</span>}
+            </dd>
+          </div>
         )}
-      </span>
+      </div>
       <button
         type="button"
         onClick={onRemove}
         aria-label="Bỏ khỏi card"
-        className={`shrink-0 ${dark ? "text-white/60 hover:text-white" : "text-stone-300 hover:text-ink-soft"}`}
+        className={`absolute -top-1.5 -right-1.5 z-30 size-4 items-center justify-center rounded-full bg-surface text-[9px] leading-none text-muted shadow ring-1 ring-line-strong hover:text-ink ${
+          selected ? "flex" : "hidden group-hover/field:flex"
+        }`}
       >
         ✕
       </button>
-    </span>
+    </div>
   );
 }
 

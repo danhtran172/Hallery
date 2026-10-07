@@ -1,7 +1,6 @@
 "use client";
 
-import { useState } from "react";
-import { parseDisplayConfig, type DisplayConfig } from "@/lib/display-config";
+import type { DisplayConfig } from "@/lib/display-config";
 import { configTypeOf, isConfigStranded } from "@/lib/property-kind";
 import { TITLE_FIELD_ID } from "@/lib/card-layout";
 import { AFFIX_TYPES, KIND_OPTIONS, allowsAffix } from "@/lib/display-kinds";
@@ -21,6 +20,7 @@ export type PanelProperty = {
  */
 export function PropertyPanel({
   property,
+  config,
   showLabel,
   onToggleLabel,
   onChange,
@@ -28,6 +28,8 @@ export function PropertyPanel({
   onConfigureButton,
 }: {
   property: PanelProperty | null;
+  /** What the open view currently draws this property with, unsaved edits included. */
+  config: DisplayConfig;
   showLabel: boolean;
   onToggleLabel: () => void;
   onChange: (propertyId: string, config: DisplayConfig) => void;
@@ -35,13 +37,6 @@ export function PropertyPanel({
   /** For a button: opens the popup where its look, confirmation and steps are set. */
   onConfigureButton?: () => void;
 }) {
-  // Seeded once per property: the caller remounts this panel when the selection changes,
-  // which keeps the draft out of an effect that would cascade renders.
-  const [config, setConfig] = useState<DisplayConfig>(() =>
-    property ? parseDisplayConfig(property.displayConfig) : {},
-  );
-  const [dirty, setDirty] = useState(false);
-
   if (isTitle) {
     return (
       <Frame title="Tiêu đề">
@@ -66,12 +61,9 @@ export function PropertyPanel({
   const allowAffix = allowsAffix(configType, config.kind);
   const stranded = isConfigStranded(configType, property.displayConfig);
 
-  // Edits stay local until confirmed, so a half-typed name never lands in the draft the
-  // form is about to submit.
-  const update = (patch: Partial<DisplayConfig>) => {
-    setConfig((current) => ({ ...current, ...patch }));
-    setDirty(true);
-  };
+  // Every edit reaches the preview at once. Nothing is written until Lưu bố cục, so there is
+  // no half-typed state to protect against.
+  const update = (patch: Partial<DisplayConfig>) => onChange(property.notionPropertyId, { ...config, ...patch });
 
   return (
     <Frame title="Cấu hình property">
@@ -184,20 +176,9 @@ export function PropertyPanel({
       )}
 
       <div className="mt-4 border-t border-line pt-3">
-        <button
-          type="button"
-          disabled={!dirty}
-          onClick={() => {
-            onChange(property.notionPropertyId, config);
-            setDirty(false);
-          }}
-          className="w-full rounded-md bg-brand px-3 py-1.5 text-xs font-medium text-on-brand hover:bg-brand-hover disabled:bg-stone-200 disabled:text-faint"
-        >
-          {dirty ? "Lưu cấu hình" : "Đã lưu"}
-        </button>
-        <p className="mt-2 text-[11px] text-faint">
-          Áp dụng cho mọi view của Gallery. Card và Card Detail định dạng riêng — chỉnh ở tab nào thì tab đó đổi. Ghi
-          xuống khi bấm Lưu bố cục.
+        <p className="text-[11px] text-faint">
+          Đổi ngay trên preview. Áp dụng cho mọi view của Gallery. Card và Card Detail định dạng riêng — chỉnh ở tab
+          nào thì tab đó đổi. Ghi xuống khi bấm Lưu bố cục.
         </p>
       </div>
     </Frame>
