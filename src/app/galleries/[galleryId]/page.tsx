@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { isFullDataSource, type PageObjectResponse } from "@notionhq/client";
 import { db } from "@/lib/db";
+import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import { getGalleryNotionSnapshot, type GalleryNotionSnapshot } from "@/lib/gallery-notion-cache";
 import { isNotionAccessError } from "@/lib/notion-errors";
 import { NotionProblemBanner, NotionProblemState } from "@/components/notion-problem";
@@ -98,7 +99,8 @@ function optionsOf(schema: { type: string; [key: string]: unknown } | undefined)
 
 export async function generateMetadata({ params }: PageProps<"/galleries/[galleryId]">): Promise<Metadata> {
   const { galleryId } = await params;
-  const gallery = await db.gallery.findUnique({ where: { id: galleryId }, select: { name: true } });
+  const ownerId = await currentOwnerId();
+  const gallery = await db.gallery.findFirst({ where: { id: galleryId, ...galleryOf(ownerId) }, select: { name: true } });
   return { title: gallery?.name ?? "Gallery" };
 }
 
@@ -106,8 +108,10 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
   const { galleryId } = await params;
   const search = await searchParams;
   const { axis: axisParam, value: valueParam } = search;
-  const gallery = await db.gallery.findUnique({
-    where: { id: galleryId },
+  const ownerId = await currentOwnerId();
+  // Someone else's gallery is simply not found.
+  const gallery = await db.gallery.findFirst({
+    where: { id: galleryId, ...galleryOf(ownerId) },
     include: {
       workspace: true,
       propertyConfigs: { orderBy: { sortOrder: "asc" } },

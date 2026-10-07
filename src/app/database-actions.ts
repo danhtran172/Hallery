@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { APIErrorCode, isFullDatabase, isFullDataSource, isNotionClientError } from "@notionhq/client";
 import { db } from "@/lib/db";
+import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import { getNotionClient } from "@/lib/notion";
 import { importGallery } from "@/lib/gallery-import";
 import { NOTION_PROBLEM_COPY, classifyNotionError } from "@/lib/notion-errors";
@@ -20,7 +21,8 @@ function problemText(error: unknown): string {
 
 /** Pages shared with the workspace's integration, as places a new database can go. */
 export async function loadParentPages(workspaceId: string): Promise<{ pages: ParentPage[] } | Failure> {
-  const workspace = await db.workspace.findUnique({ where: { id: workspaceId } });
+  const ownerId = await currentOwnerId();
+  const workspace = await db.workspace.findFirst({ where: { id: workspaceId, ownerId } });
   if (!workspace) return { error: "Workspace không còn tồn tại trong Hallery." };
   const result = await listParentPages(workspace.accessToken);
   if (typeof result === "string") return { error: `${NOTION_PROBLEM_COPY[result].title}. ${NOTION_PROBLEM_COPY[result].body}` };
@@ -57,7 +59,8 @@ async function selfAndAncestors(galleryId: string): Promise<Set<string>> {
 
 /** Databases that could become a linked tab of this gallery. */
 export async function loadLinkableDataSources(galleryId: string): Promise<{ sources: LinkableDataSource[] } | Failure> {
-  const gallery = await db.gallery.findUnique({ where: { id: galleryId }, include: { workspace: true } });
+  const ownerId = await currentOwnerId();
+  const gallery = await db.gallery.findFirst({ where: { id: galleryId, ...galleryOf(ownerId) }, include: { workspace: true } });
   if (!gallery) return { error: "Gallery không còn tồn tại." };
   const [result, existing, blockedIds] = await Promise.all([
     listSharedDataSources(gallery.workspace.accessToken),
@@ -93,7 +96,8 @@ export async function loadLinkableDataSources(galleryId: string): Promise<{ sour
  * Hallery has none) is nested under this one. Nothing in Notion changes.
  */
 export async function linkDataSource(galleryId: string, dataSourceId: string): Promise<{ galleryId: string } | Failure> {
-  const gallery = await db.gallery.findUnique({ where: { id: galleryId }, include: { workspace: true } });
+  const ownerId = await currentOwnerId();
+  const gallery = await db.gallery.findFirst({ where: { id: galleryId, ...galleryOf(ownerId) }, include: { workspace: true } });
   if (!gallery) return { error: "Gallery không còn tồn tại." };
   if (dataSourceId === gallery.notionDataSourceId) return { error: "Đây chính là database của gallery này." };
 
@@ -155,7 +159,8 @@ export async function createNotionDatabase(
   input: NewDatabaseInput,
   parentGalleryId: string | null = null,
 ): Promise<{ galleryId: string } | Failure> {
-  const workspace = await db.workspace.findUnique({ where: { id: workspaceId } });
+  const ownerId = await currentOwnerId();
+  const workspace = await db.workspace.findFirst({ where: { id: workspaceId, ownerId } });
   if (!workspace) return { error: "Workspace không còn tồn tại trong Hallery." };
   if (parentGalleryId) {
     const parent = await db.gallery.findUnique({ where: { id: parentGalleryId }, select: { workspaceId: true } });

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { isFullPage, type CreatePageParameters } from "@notionhq/client";
 import { db } from "@/lib/db";
+import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import { patchGalleryNotionSnapshot } from "@/lib/gallery-notion-cache";
 import { getNotionClient } from "@/lib/notion";
 import { buildPropertyUpdate } from "@/lib/notion-write";
@@ -35,8 +36,9 @@ export async function createItem(
   _prevState: CreateItemState,
   formData: FormData,
 ): Promise<CreateItemState> {
-  const gallery = await db.gallery.findUnique({
-    where: { id: galleryId },
+  const ownerId = await currentOwnerId();
+  const gallery = await db.gallery.findFirst({
+    where: { id: galleryId, ...galleryOf(ownerId) },
     include: { workspace: true, propertyConfigs: true },
   });
   if (!gallery) return { error: "Gallery không còn tồn tại." };

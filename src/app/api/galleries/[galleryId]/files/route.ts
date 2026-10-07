@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { isFullPage, type PageObjectResponse } from "@notionhq/client";
 import { db } from "@/lib/db";
+import { apiOwnerId, galleryOf } from "@/lib/auth/access";
 import { getGalleryNotionSnapshot, snapshotPage } from "@/lib/gallery-notion-cache";
 import { getNotionClient } from "@/lib/notion";
 import { propertyById } from "@/lib/page-properties";
@@ -40,7 +41,9 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/gallerie
     return new Response("Bad request", { status: 400 });
   }
 
-  const gallery = await db.gallery.findUnique({ where: { id: galleryId }, include: { workspace: true } });
+  const ownerId = await apiOwnerId();
+  if (!ownerId) return new Response("Unauthorized", { status: 401 });
+  const gallery = await db.gallery.findFirst({ where: { id: galleryId, ...galleryOf(ownerId) }, include: { workspace: true } });
   if (!gallery) return new Response("Not found", { status: 404 });
 
   let file: FileEntry | null = null;

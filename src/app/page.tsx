@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
+import { currentOwnerId } from "@/lib/auth/access";
 import { galleryPreviews, type GalleryPreview } from "@/lib/gallery-preview";
 import { relativeTime } from "@/lib/relative-time";
 import { WorkspaceActions } from "@/components/workspace-actions";
@@ -9,7 +10,9 @@ import { SearchButton } from "@/components/search-button";
 import { NOTION_INTEGRATIONS_URL } from "@/lib/notion-url";
 
 export default async function Home() {
+  const ownerId = await currentOwnerId();
   const workspaces = await db.workspace.findMany({
+    where: { ownerId },
     // autoAdded galleries are relation targets, reachable from the gallery that links to
     // them rather than listed here — otherwise one database drags a dozen along with it.
     include: {

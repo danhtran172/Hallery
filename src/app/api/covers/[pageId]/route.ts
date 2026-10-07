@@ -20,7 +20,8 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/covers/[pag
     headers: {
       "Content-Type": CONTENT_TYPE_BY_EXTENSION[extension] ?? "application/octet-stream",
       // The bytes for a given page never change under us — a new cover writes a new row.
-      "Cache-Control": "public, max-age=31536000, immutable",
+      // Private: covers sit behind sign-in, so no shared cache may hand them to anyone else.
+      "Cache-Control": "private, max-age=31536000, immutable",
     },
   });
 }

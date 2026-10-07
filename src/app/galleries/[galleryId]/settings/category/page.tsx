@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { isFullDataSource } from "@notionhq/client";
 import { db } from "@/lib/db";
+import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import { getGalleryNotionSnapshot, type GalleryNotionSnapshot } from "@/lib/gallery-notion-cache";
 import { isNotionAccessError } from "@/lib/notion-errors";
 import { NotionProblemState } from "@/components/notion-problem";
@@ -20,8 +21,8 @@ export default async function CategorySettingsPage({
   const { view: viewParam, back } = await searchParams;
   const viewId = typeof viewParam === "string" ? viewParam : undefined;
   const backQuery = typeof back === "string" ? back : undefined;
-  const gallery = await db.gallery.findUnique({
-    where: { id: galleryId },
+  const gallery = await db.gallery.findFirst({
+    where: { id: galleryId, ...galleryOf(await currentOwnerId()) },
     include: {
       workspace: true,
       categoryAxes: { orderBy: { sortOrder: "asc" } },

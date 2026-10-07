@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
+import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import {
   DEFAULT_CARDS_PER_ROW,
   MAX_CARDS_PER_ROW,
@@ -15,7 +16,8 @@ export async function saveGalleryGridSettings(
   viewId: string,
   formData: FormData,
 ): Promise<{ error: string | null }> {
-  const gallery = await db.gallery.findUnique({ where: { id: galleryId } });
+  const ownerId = await currentOwnerId();
+  const gallery = await db.gallery.findFirst({ where: { id: galleryId, ...galleryOf(ownerId) } });
   if (!gallery) return { error: "Gallery này không còn trong Hallery." };
   const view = await db.galleryView.findFirst({ where: { id: viewId, galleryId } });
   if (!view) return { error: "View này đã bị xoá — chọn lại view từ Gallery." };
@@ -51,7 +53,11 @@ export async function saveGalleryGridSettings(
  * it is switched back on.
  */
 export async function setPropertyDisabled(galleryId: string, propertyConfigId: string, disabled: boolean) {
-  await db.propertyConfig.update({ where: { id: propertyConfigId }, data: { disabled } });
+  const ownerId = await currentOwnerId();
+  await db.propertyConfig.updateMany({
+    where: { id: propertyConfigId, galleryId, gallery: galleryOf(ownerId) },
+    data: { disabled },
+  });
   revalidateProperty(galleryId);
 }
 
@@ -61,10 +67,11 @@ export async function updatePropertyPlacement(
   propertyConfigId: string,
   action: "up" | "down",
 ) {
+  const ownerId = await currentOwnerId();
   // Only managed properties take part: a disabled one has no place in the order, and
   // stepping over it would make one press look like it did nothing.
   const configs = (
-    await db.propertyConfig.findMany({ where: { galleryId }, orderBy: { sortOrder: "asc" } })
+    await db.propertyConfig.findMany({ where: { galleryId, gallery: galleryOf(ownerId) }, orderBy: { sortOrder: "asc" } })
   ).filter((config) => !config.disabled);
 
   const index = configs.findIndex((config) => config.id === propertyConfigId);

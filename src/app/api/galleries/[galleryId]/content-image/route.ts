@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { resolveContentImage } from "@/lib/content-image-cache";
 import { db } from "@/lib/db";
+import { apiOwnerId, galleryOf } from "@/lib/auth/access";
 
 /**
  * Resolves the first image inside a Notion page, one page per request so the Gallery can
@@ -15,7 +16,9 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/gallerie
   const pageId = request.nextUrl.searchParams.get("pageId");
   if (!pageId) return Response.json({ error: "pageId là bắt buộc" }, { status: 400 });
 
-  const gallery = await db.gallery.findUnique({ where: { id: galleryId }, include: { workspace: true } });
+  const ownerId = await apiOwnerId();
+  if (!ownerId) return Response.json({ error: "Cần đăng nhập" }, { status: 401 });
+  const gallery = await db.gallery.findFirst({ where: { id: galleryId, ...galleryOf(ownerId) }, include: { workspace: true } });
   if (!gallery) return Response.json({ error: "Gallery không tồn tại" }, { status: 404 });
 
   const resolved = await resolveContentImage(gallery.workspace.accessToken, pageId);

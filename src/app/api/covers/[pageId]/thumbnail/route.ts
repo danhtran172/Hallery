@@ -20,7 +20,7 @@ export async function GET(request: Request, ctx: RouteContext<"/api/covers/[page
     headers: {
       "Content-Type": "image/webp",
       // The preview URL carries `checkedAt`, so a replacement receives a new URL.
-      "Cache-Control": "public, max-age=31536000, immutable",
+      "Cache-Control": "private, max-age=31536000, immutable",
     },
   });
 }

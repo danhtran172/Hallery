@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { isFullDataSource } from "@notionhq/client";
 import { db } from "@/lib/db";
+import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import { SettingsHeader } from "@/components/settings-header";
 import { cardEligibleProperties, parseCardLayout } from "@/lib/card-layout";
 import { parseDisplayConfig } from "@/lib/display-config";
@@ -19,8 +20,8 @@ export default async function TableSettingsPage({ params, searchParams }: PagePr
   const { galleryId } = await params;
   const { view: viewParam, back } = await searchParams;
   const backQuery = typeof back === "string" ? back : undefined;
-  const gallery = await db.gallery.findUnique({
-    where: { id: galleryId },
+  const gallery = await db.gallery.findFirst({
+    where: { id: galleryId, ...galleryOf(await currentOwnerId()) },
     include: { workspace: true, propertyConfigs: { orderBy: { sortOrder: "asc" } }, views: { orderBy: { sortOrder: "asc" } } },
   });
   if (!gallery) notFound();

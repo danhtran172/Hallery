@@ -3,6 +3,7 @@ import { SettingsHeader } from "@/components/settings-header";
 import { notFound } from "next/navigation";
 import { isFullDataSource, isFullPage } from "@notionhq/client";
 import { db } from "@/lib/db";
+import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import { getGalleryNotionSnapshot, type GalleryNotionSnapshot } from "@/lib/gallery-notion-cache";
 import { getPageTitle, getTitlePropertyName } from "@/lib/notion-schema";
 import {
@@ -38,8 +39,8 @@ export default async function CardLayoutSettingsPage({
   const { galleryId } = await params;
   const { view: viewParam, back, mode } = await searchParams;
   const initialMode = mode === "detail" || mode === "form" ? mode : "gallery";
-  const gallery = await db.gallery.findUnique({
-    where: { id: galleryId },
+  const gallery = await db.gallery.findFirst({
+    where: { id: galleryId, ...galleryOf(await currentOwnerId()) },
     include: { workspace: true, propertyConfigs: { orderBy: { sortOrder: "asc" } }, views: { orderBy: { sortOrder: "asc" } } },
   });
   if (!gallery) notFound();

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { isFullDataSource } from "@notionhq/client";
 import { db } from "@/lib/db";
+import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import { parseDisplayConfig } from "@/lib/display-config";
 import { getGalleryNotionSnapshot } from "@/lib/gallery-notion-cache";
 import { defaultFormLayout } from "@/lib/item-fields";
@@ -40,8 +41,8 @@ export type ButtonEditorData =
   | { error: null; self: GalleryFields; galleries: { id: string; name: string; icon: string | null }[] };
 
 async function galleryFields(galleryId: string, workspaceId?: string): Promise<GalleryFields | string> {
-  const gallery = await db.gallery.findUnique({
-    where: { id: galleryId },
+  const gallery = await db.gallery.findFirst({
+    where: { id: galleryId, ...galleryOf(await currentOwnerId()) },
     include: {
       workspace: true,
       propertyConfigs: { orderBy: { sortOrder: "asc" } },
@@ -121,7 +122,10 @@ export async function loadGalleryFields(
   fromGalleryId: string,
   galleryId: string,
 ): Promise<{ error: string } | { error: null; fields: GalleryFields }> {
-  const from = await db.gallery.findUnique({ where: { id: fromGalleryId }, select: { workspaceId: true } });
+  const from = await db.gallery.findFirst({
+    where: { id: fromGalleryId, ...galleryOf(await currentOwnerId()) },
+    select: { workspaceId: true },
+  });
   if (!from) return { error: "Gallery không còn tồn tại." };
   const fields = await galleryFields(galleryId, from.workspaceId);
   return typeof fields === "string" ? { error: fields } : { error: null, fields };
@@ -137,7 +141,7 @@ export async function saveNativeButton(
   button: NativeButtonConfig | null,
 ): Promise<{ error: string | null }> {
   const existing = await db.propertyConfig.findFirst({
-    where: { galleryId, notionPropertyId },
+    where: { galleryId, notionPropertyId, gallery: galleryOf(await currentOwnerId()) },
     select: { id: true, displayConfig: true, notionPropertyType: true },
   });
   if (!existing) return { error: "Nút này không còn tồn tại." };
@@ -165,8 +169,8 @@ export async function saveNativeButton(
 export async function createHalleryButton(
   galleryId: string,
 ): Promise<{ error: string } | { error: null; propertyId: string }> {
-  const gallery = await db.gallery.findUnique({
-    where: { id: galleryId },
+  const gallery = await db.gallery.findFirst({
+    where: { id: galleryId, ...galleryOf(await currentOwnerId()) },
     select: { propertyConfigs: { select: { sortOrder: true, notionPropertyId: true } } },
   });
   if (!gallery) return { error: "Gallery không còn tồn tại." };
@@ -188,7 +192,7 @@ export async function createHalleryButton(
 /** Removes a Hallery button. Layouts that held it simply stop drawing it. */
 export async function deleteHalleryButton(galleryId: string, notionPropertyId: string): Promise<{ error: string | null }> {
   if (!isHalleryButtonId(notionPropertyId)) return { error: "Nút của Notion không xoá được từ Hallery." };
-  await db.propertyConfig.deleteMany({ where: { galleryId, notionPropertyId } });
+  await db.propertyConfig.deleteMany({ where: { galleryId, notionPropertyId, gallery: galleryOf(await currentOwnerId()) } });
   revalidateButtons(galleryId);
   return { error: null };
 }

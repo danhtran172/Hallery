@@ -11,6 +11,7 @@ import {
   storedCoverThumbnailUrl,
 } from "@/lib/cover-store";
 import { db } from "@/lib/db";
+import { apiOwnerId, galleryOf } from "@/lib/auth/access";
 import { getGalleryNotionSnapshot, snapshotPage } from "@/lib/gallery-notion-cache";
 import { parseGalleryConfig, CONTENT_IMAGE, resolveCoverUrl } from "@/lib/notion-cover";
 import { parseViewLayoutConfig } from "@/lib/gallery-view";
@@ -19,8 +20,10 @@ type CoverSource = { fullUrl: string | null; storedFile: string | null };
 
 /** Resolves a card cover from its Gallery/Page identity, never from a caller-provided URL. */
 async function resolveCoverSource(galleryId: string, pageId: string, viewId: string | null): Promise<CoverSource | null> {
-  const gallery = await db.gallery.findUnique({
-    where: { id: galleryId },
+  const ownerId = await apiOwnerId();
+  if (!ownerId) return null;
+  const gallery = await db.gallery.findFirst({
+    where: { id: galleryId, ...galleryOf(ownerId) },
     include: { workspace: true, views: { orderBy: { sortOrder: "asc" } } },
   });
   if (!gallery) return null;

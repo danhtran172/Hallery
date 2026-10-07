@@ -11,6 +11,7 @@ import {
   type UpdatePageParameters,
 } from "@notionhq/client";
 import { db } from "@/lib/db";
+import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import { parseDisplayConfig } from "@/lib/display-config";
 import { getGalleryNotionSnapshot, patchGalleryNotionSnapshot, snapshotPage } from "@/lib/gallery-notion-cache";
 import { buildItemFields, defaultFormLayout, type FieldData } from "@/lib/item-fields";
@@ -242,9 +243,10 @@ function addValuePayload(
 
 type GalleryRow = Awaited<ReturnType<typeof loadGalleryRow>>;
 
-function loadGalleryRow(galleryId: string) {
-  return db.gallery.findUnique({
-    where: { id: galleryId },
+/** Only the signed-in account's galleries — a step's target included, whatever its config says. */
+async function loadGalleryRow(galleryId: string) {
+  return db.gallery.findFirst({
+    where: { id: galleryId, ...galleryOf(await currentOwnerId()) },
     include: {
       workspace: true,
       propertyConfigs: true,
@@ -369,8 +371,12 @@ export async function runNativeButton(
   pageId: string,
   buttonPropertyId: string,
 ): Promise<RunButtonResult> {
+  const ownerId = await currentOwnerId();
   const config = await db.propertyConfig
-    .findFirst({ where: { galleryId, notionPropertyId: buttonPropertyId }, select: { displayConfig: true } })
+    .findFirst({
+      where: { galleryId, notionPropertyId: buttonPropertyId, gallery: galleryOf(ownerId) },
+      select: { displayConfig: true },
+    })
     .then((row) => (row ? parseNativeButton(parseDisplayConfig(row.displayConfig).button) : null));
   if (!config) return { error: "Nút này chưa có hành động. Bấm “Cấu hình nút” ở Bố cục card." };
 

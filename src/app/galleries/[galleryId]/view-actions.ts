@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
+import { currentOwnerId, ownsGallery } from "@/lib/auth/access";
 import { serializeFilters, serializeSorts, type Filter, type SortKey } from "@/lib/gallery-query";
 import { initialViewLayoutConfig, parseViewLayoutConfig, viewLayoutConfig } from "@/lib/gallery-view";
 import { CONTENT_IMAGE, PAGE_COVER, PROPERTY_PREFIX, parseGalleryConfig } from "@/lib/notion-cover";
@@ -23,6 +24,13 @@ import { addRelationGalleries } from "@/lib/relation-galleries";
 type ViewQueryInput = { filters: Filter[]; sorts: SortKey[]; groupBy: string | null };
 type ViewActionResult = { error: string | null; viewId?: string };
 
+const GONE: ViewActionResult = { error: "Gallery không còn tồn tại." };
+
+/** Every action here first checks the gallery is the signed-in account's. */
+async function owned(galleryId: string): Promise<boolean> {
+  return ownsGallery(await currentOwnerId(), galleryId);
+}
+
 function refreshGallery(galleryId: string) {
   revalidatePath(`/galleries/${galleryId}`);
   revalidatePath(`/galleries/${galleryId}/settings/card`);
@@ -35,6 +43,7 @@ export async function saveGalleryViewQuery(
   viewId: string,
   query: ViewQueryInput,
 ): Promise<ViewActionResult> {
+  if (!(await owned(galleryId))) return GONE;
   const gallery = await db.gallery.findUnique({
     where: { id: galleryId },
     include: { propertyConfigs: true },
@@ -63,6 +72,7 @@ async function sourceView(galleryId: string, viewId: string) {
 }
 
 export async function createGalleryView(galleryId: string, sourceViewId: string): Promise<ViewActionResult> {
+  if (!(await owned(galleryId))) return GONE;
   const [gallery, source, last] = await Promise.all([
     db.gallery.findUnique({ where: { id: galleryId } }),
     sourceView(galleryId, sourceViewId),
@@ -87,6 +97,7 @@ export async function createGalleryView(galleryId: string, sourceViewId: string)
 }
 
 export async function duplicateGalleryView(galleryId: string, sourceViewId: string): Promise<ViewActionResult> {
+  if (!(await owned(galleryId))) return GONE;
   const source = await sourceView(galleryId, sourceViewId);
   if (!source) return { error: "View nguồn không còn tồn tại." };
   const last = await db.galleryView.findFirst({ where: { galleryId }, orderBy: { sortOrder: "desc" } });
@@ -110,6 +121,7 @@ export async function duplicateGalleryView(galleryId: string, sourceViewId: stri
  * integration, this is what turns it into a Gallery they can open.
  */
 export async function refreshRelationGalleries(galleryId: string): Promise<ViewActionResult> {
+  if (!(await owned(galleryId))) return GONE;
   const gallery = await db.gallery.findUnique({ where: { id: galleryId }, include: { workspace: true } });
   if (!gallery) return { error: "Gallery không còn tồn tại." };
   const notion = getNotionClient(gallery.workspace.accessToken);
@@ -128,6 +140,7 @@ export async function refreshRelationGalleries(galleryId: string): Promise<ViewA
 
 /** Removes a view. The last one stays: a Gallery always opens on some view. */
 export async function deleteGalleryView(galleryId: string, viewId: string): Promise<ViewActionResult> {
+  if (!(await owned(galleryId))) return GONE;
   const views = await db.galleryView.findMany({ where: { galleryId }, orderBy: { sortOrder: "asc" }, select: { id: true } });
   if (views.length <= 1) return { error: "Gallery cần ít nhất một view." };
   const index = views.findIndex((view) => view.id === viewId);
@@ -140,6 +153,7 @@ export async function deleteGalleryView(galleryId: string, viewId: string): Prom
 
 /** Moves a view one place left or right among the tabs. */
 export async function moveGalleryView(galleryId: string, viewId: string, direction: -1 | 1): Promise<ViewActionResult> {
+  if (!(await owned(galleryId))) return GONE;
   const views = await db.galleryView.findMany({ where: { galleryId }, orderBy: { sortOrder: "asc" }, select: { id: true } });
   const from = views.findIndex((view) => view.id === viewId);
   if (from === -1) return { error: "View này không còn tồn tại." };
@@ -156,6 +170,7 @@ export async function moveGalleryView(galleryId: string, viewId: string, directi
 export async function renameGalleryView(galleryId: string, viewId: string, name: string): Promise<ViewActionResult> {
   const trimmed = name.trim();
   if (!trimmed) return { error: "Tên view không được để trống." };
+  if (!(await owned(galleryId))) return GONE;
   const result = await db.galleryView.updateMany({ where: { id: viewId, galleryId }, data: { name: trimmed.slice(0, 80) } });
   if (result.count === 0) return { error: "View này không còn tồn tại." };
   refreshGallery(galleryId);
@@ -164,6 +179,7 @@ export async function renameGalleryView(galleryId: string, viewId: string, name:
 
 /** Switches a view between cards and a table. Each keeps its own settings for when it comes back. */
 export async function setGalleryViewType(galleryId: string, viewId: string, type: ViewType): Promise<ViewActionResult> {
+  if (!(await owned(galleryId))) return GONE;
   const [gallery, view] = await Promise.all([
     db.gallery.findUnique({ where: { id: galleryId }, select: { displayConfig: true } }),
     sourceView(galleryId, viewId),
@@ -190,6 +206,7 @@ export async function saveTableLayout(
   /** Shared Hallery names edited alongside, by Notion property id; "" goes back to Notion's. */
   names: Record<string, string> = {},
 ): Promise<ViewActionResult> {
+  if (!(await owned(galleryId))) return GONE;
   const [gallery, view] = await Promise.all([
     db.gallery.findUnique({ where: { id: galleryId }, include: { propertyConfigs: true } }),
     sourceView(galleryId, viewId),
@@ -236,6 +253,7 @@ export async function saveTableLayout(
 
 /** One column's width, dragged on the table's own header. Everything else stays as stored. */
 export async function saveTableColumnWidth(galleryId: string, viewId: string, columnId: string, width: number): Promise<ViewActionResult> {
+  if (!(await owned(galleryId))) return GONE;
   const [gallery, view] = await Promise.all([
     db.gallery.findUnique({ where: { id: galleryId }, include: { propertyConfigs: true } }),
     sourceView(galleryId, viewId),

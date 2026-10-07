@@ -19,7 +19,7 @@ export async function GET(request: Request, ctx: RouteContext<"/api/covers/[page
   return new Response(new Uint8Array(bytes), {
     headers: {
       "Content-Type": "image/webp",
-      "Cache-Control": "public, max-age=31536000, immutable",
+      "Cache-Control": "private, max-age=31536000, immutable",
     },
   });
 }

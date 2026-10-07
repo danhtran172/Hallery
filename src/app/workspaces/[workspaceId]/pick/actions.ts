@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { isFullDataSource } from "@notionhq/client";
 import { db } from "@/lib/db";
+import { currentOwnerId } from "@/lib/auth/access";
 import { getNotionClient } from "@/lib/notion";
 import { importGallery } from "@/lib/gallery-import";
 import { NOTION_PROBLEM_COPY, classifyNotionError } from "@/lib/notion-errors";
@@ -15,7 +16,8 @@ export async function addGallery(
   databaseId: string,
   title: string,
 ): Promise<{ error: string } | void> {
-  const workspace = await db.workspace.findUnique({ where: { id: workspaceId } });
+  const ownerId = await currentOwnerId();
+  const workspace = await db.workspace.findFirst({ where: { id: workspaceId, ownerId } });
   if (!workspace) return { error: "Workspace không còn tồn tại trong Hallery." };
   const notion = getNotionClient(workspace.accessToken);
 

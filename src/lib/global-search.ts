@@ -25,16 +25,16 @@ function rank(haystack: string, needle: string): number {
 }
 
 /**
- * Finds galleries by name and items by title across every workspace.
+ * Finds galleries by name and items by title across every workspace the account owns.
  *
  * Reads only the snapshots already on disk — no Notion request — so it answers in
  * milliseconds and works while Notion is unreachable. Items added in Notion moments ago
  * appear once their gallery's next sync lands.
  */
-export async function searchEverything(query: string): Promise<SearchResults> {
+export async function searchEverything(ownerId: string, query: string): Promise<SearchResults> {
   const needle = fold(query);
   const galleries = await db.gallery.findMany({
-    where: { deletedAt: null },
+    where: { deletedAt: null, workspace: { ownerId } },
     select: { id: true, name: true, icon: true, autoAdded: true, sortOrder: true, workspace: { select: { name: true } } },
     orderBy: [{ autoAdded: "asc" }, { sortOrder: "asc" }],
   });

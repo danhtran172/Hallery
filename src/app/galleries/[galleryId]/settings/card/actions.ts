@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
+import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import {
   ARRANGEMENTS,
   MAX_OVERLAY_FIELDS,
@@ -42,8 +43,9 @@ export async function saveCardLayout(
   _previous: SaveCardLayoutState,
   formData: FormData,
 ): Promise<SaveCardLayoutState> {
-  const gallery = await db.gallery.findUnique({
-    where: { id: galleryId },
+  const ownerId = await currentOwnerId();
+  const gallery = await db.gallery.findFirst({
+    where: { id: galleryId, ...galleryOf(ownerId) },
     include: { propertyConfigs: true },
   });
   if (!gallery) return { error: "Gallery không còn tồn tại." };

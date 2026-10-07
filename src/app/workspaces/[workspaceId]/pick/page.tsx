@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
+import { currentOwnerId } from "@/lib/auth/access";
 import { NOTION_PROBLEM_COPY } from "@/lib/notion-errors";
 import { databaseIdOf, dataSourceTitle, listSharedDataSources } from "@/lib/notion-listing";
 import { NOTION_CONNECTIONS_HELP_URL, NOTION_INTEGRATIONS_URL, notionPageUrl } from "@/lib/notion-url";
@@ -18,7 +19,8 @@ const iconOf = getDataSourceEmoji;
 export default async function PickDatabasePage({ params, searchParams }: PageProps<"/workspaces/[workspaceId]/pick">) {
   const { workspaceId } = await params;
   const { reconnected } = await searchParams;
-  const workspace = await db.workspace.findUnique({ where: { id: workspaceId } });
+  const ownerId = await currentOwnerId();
+  const workspace = await db.workspace.findFirst({ where: { id: workspaceId, ownerId } });
   if (!workspace) notFound();
 
   const [alreadyAdded, result] = await Promise.all([

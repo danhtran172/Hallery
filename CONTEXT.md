@@ -138,8 +138,8 @@ select, status, multi_select. Field read-only (formula, rollup, created_time…)
 **ảnh đầu tiên trong nội dung page**. **Ctrl + kéo** để chỉnh vị trí, lưu riêng từng page (`CoverPosition`).
 Ảnh tải lười theo IntersectionObserver qua `/api/galleries/[id]/cover-preview`, có thumbnail WebP và bản đầy đủ
 lưu vào bucket riêng tư `covers` trên Supabase Storage (`lib/blob-store.ts`, tự tạo bucket khi ghi lần đầu, ngân sách
-700 MB, bỏ file ghi cũ nhất trước) nên không phụ thuộc signed URL. Ảnh tới trình duyệt chỉ qua `/api/covers`, sau cổng
-mật khẩu. Thiếu `SUPABASE_URL`/`SUPABASE_SECRET_KEY` thì không lưu gì, dùng URL Notion như khi tải hỏng.
+700 MB, bỏ file ghi cũ nhất trước) nên không phụ thuộc signed URL. Ảnh tới trình duyệt chỉ qua `/api/covers`, sau
+đăng nhập (cache `private`). Thiếu `SUPABASE_URL`/`SUPABASE_SECRET_KEY` thì không lưu gì, dùng URL Notion như khi tải hỏng.
 
 **Chưa làm:** hiển thị/sửa **Relation**, sửa **People** và **Files**, prop Files nhiều ảnh.
 
@@ -308,13 +308,36 @@ Mỗi view chọn **Gallery** hoặc **Bảng** ở đầu menu **Tuỳ chỉnh*
   Đăng ký trong `components/service-worker.tsx`, **chỉ production** (dev giữ worker qua mỗi lần restart).
 - `allowedDevOrigins` cho dải IP LAN + `*.ts.net`: thiếu nó thì điện thoại mở `http://<IP máy>:3000` không hydrate.
 - ⚠ Service worker và cài đặt PWA thật trên Android **cần HTTPS**. `http://<IP LAN>` vẫn dùng được như web, iOS
-  vẫn "Thêm vào MH chính" được, nhưng không có worker. HTTPS: Tailscale (`tailscale serve`) — app không có đăng nhập,
-  đừng mở ra Internet công khai.
+  vẫn "Thêm vào MH chính" được, nhưng không có worker. HTTPS: Tailscale (`tailscale serve`).
+
+### 4.7f Tài khoản nhiều người 07/10/2026 (port từ QuestLog)
+
+Chủ dự án chọn: **nhiều người, y chang QuestLog** (`D:\Workspace\Questlog_Project`, `MasterPlay.Host/Auth`,
+`MasterPlay.Web/src/components/AuthScreen.tsx`, `AccountDialog.tsx`). Thay hẳn `APP_PASSWORD`. Cài đặt: `docs/AUTH_SETUP.md`.
+
+- **Supabase Auth** giữ danh tính/mật khẩu/phiên/mã email; `profiles` (+ `account_audit_events`) qua migration
+  `20261007000000_accounts`, trigger `auth.users → profiles`. Prisma đọc/ghi `profiles` trực tiếp (QuestLog đi qua PostgREST).
+- Đăng ký → **mã 6 số** qua email; đăng nhập bằng **tên đăng nhập hoặc email**; quên mật khẩu (mã → reset ticket 10 phút);
+  Google (PKCE, **chuyển trang** thay vì popup + hỏi vòng của QuestLog — popup không chạy trong PWA); tài khoản Google mới
+  phải chọn tên đăng nhập; admin bootstrap (`scripts/bootstrap-admin.mjs`) phải đổi mật khẩu tạm.
+- Trang **Tài khoản** (nút ở chân thanh bên): đổi tên / email / mật khẩu, mỗi thay đổi xác nhận bằng mã email (reauth ticket
+  5 phút, gắn với session), Đăng xuất (chỉ thiết bị này).
+- Phiên = 2 cookie HttpOnly (`hallery-session` access token, `hallery-refresh`). `src/proxy.ts` kiểm JWT (JWKS, cục bộ)
+  và tự làm mới khi còn < 60 s. `getSession()` (`lib/auth/session.ts`) đọc `profiles` mỗi request → khoá tài khoản có
+  hiệu lực ngay.
+- **Dữ liệu theo người**: `Workspace.ownerId`. Mọi page / Server Action / route nhận id từ trình duyệt đều kiểm qua
+  `lib/auth/access.ts` (`currentOwnerId`, `galleryOf`, `ownsGallery`, `apiOwnerId`). Gallery của người khác = 404.
+  Workspace chưa có chủ (chép từ `dev.db`) thuộc về **admin đăng nhập đầu tiên**.
+- Cooldown gửi mã, đếm sai mã, giới hạn 10 req/phút/IP và ticket nằm ở Postgres (`AuthThrottle`, `AuthTicket`) —
+  serverless không chia sẻ bộ nhớ như Host của QuestLog.
+- Không có: MFA, màn quản trị tài khoản, chế độ khách — QuestLog cũng không có hai cái đầu, cái cuối là riêng desktop.
 
 ### 4.8 Data model
 
 ```
-Workspace          → accessToken (⚠ plaintext, xem mục 5)
+Workspace          → accessToken (⚠ plaintext, xem mục 5), ownerId (uuid → auth.users)
+Profile (profiles) → username, normalized_username, email, role, status, onboarding_state, signup_method, has_password
+AuthThrottle       → key, lastSentAt, failures, windowStart, hits   ·   AuthTicket → hash, kind, userId, sessionId, expiresAt
 Gallery            → notionDatabaseId, notionDataSourceId, displayConfig(JSON), autoAdded, parentGallery
 GalleryNotionCache → dataSourceJson, queryJson, freshUntil/staleUntil (tươi 60s, phục vụ cũ tới 24h)
 PropertyConfig     → notionPropertyId/Name/Type, resolvedType, displayConfig(JSON),
@@ -335,9 +358,10 @@ CoverPosition      → galleryId + notionPageId, posX, posY
 ## 5. Nợ kỹ thuật & rủi ro đã biết
 
 - **Token Notion lưu plaintext trong Postgres** (Supabase mã hoá ổ đĩa, nhưng ai có quyền DB đọc được). RLS chặn Data API.
-- **Một mật khẩu chung, không tài khoản** (`APP_PASSWORD`, `src/proxy.ts`, trang `/login` là route handler để không lộ
-  sidebar). Không có giới hạn số lần thử, chỉ trễ 1 giây mỗi lần sai — mật khẩu phải dài. Trên Vercel thiếu mật khẩu thì
-  app khoá (503); ở máy local thiếu thì mở.
+- **Tài khoản chưa chạy thật lần nào** (07/10/2026): build/lint sạch, đã kiểm luồng chặn khi chưa cấu hình và bước
+  Google start/callback với cấu hình giả; đăng ký/đăng nhập/mã email cần project Supabase thật. Thiếu Supabase thì app khoá.
+- **Ảnh bìa `/api/covers/<pageId>` chỉ đòi đăng nhập, không kiểm chủ** — cache ảnh dùng chung theo id trang Notion (UUID).
+- **SMTP riêng là bắt buộc** cho người dùng khác: bộ gửi mặc định của Supabase chỉ gửi cho thành viên project.
 - **Trần crawl 2.500 dòng** (`MAX_PAGES × PAGE_SIZE`). DB lớn hơn sẽ bị cắt, `has_more` ở lại true.
   Nâng `MAX_PAGES` lên 100 là lấy lại mức 5.000 — **đang chờ chủ dự án quyết**.
 - **Relation**: nay đã có DB thật có relation — "Hentai Gallery" (workspace "Vynne's Space") với "Chapters Data"

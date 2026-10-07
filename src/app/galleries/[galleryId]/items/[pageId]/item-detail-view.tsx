@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { isFullDataSource, isFullPage } from "@notionhq/client";
 import { db } from "@/lib/db";
+import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import { getGalleryNotionSnapshot, snapshotPage, type GalleryNotionSnapshot } from "@/lib/gallery-notion-cache";
 import { classifyNotionError, isNotionAccessError } from "@/lib/notion-errors";
 import { NotionProblemState } from "@/components/notion-problem";
@@ -33,8 +34,9 @@ export async function ItemDetailView({
   /** The Gallery view the item was opened from — its cover source and card apply here too. */
   viewId?: string | null;
 }) {
-  const gallery = await db.gallery.findUnique({
-    where: { id: galleryId },
+  const ownerId = await currentOwnerId();
+  const gallery = await db.gallery.findFirst({
+    where: { id: galleryId, ...galleryOf(ownerId) },
     include: { workspace: true, propertyConfigs: true, views: { orderBy: { sortOrder: "asc" } } },
   });
   if (!gallery) notFound();

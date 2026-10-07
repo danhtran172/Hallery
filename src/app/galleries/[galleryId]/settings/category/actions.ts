@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
+import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import { AXIS_TYPES } from "@/lib/category";
 
 /**
@@ -10,7 +11,8 @@ import { AXIS_TYPES } from "@/lib/category";
  * can still name an axis whose property has since vanished from Notion.
  */
 export async function saveCategoryAxes(galleryId: string, formData: FormData): Promise<{ error: string | null }> {
-  const gallery = await db.gallery.findUnique({ where: { id: galleryId } });
+  const ownerId = await currentOwnerId();
+  const gallery = await db.gallery.findFirst({ where: { id: galleryId, ...galleryOf(ownerId) } });
   if (!gallery) return { error: "Gallery này không còn trong Hallery." };
   const chosen = formData.getAll("axis").map(String);
 

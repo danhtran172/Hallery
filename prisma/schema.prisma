@@ -22,9 +22,73 @@ model Workspace {
   name         String
   notionBotId  String?
   accessToken  String
+  /// The Supabase Auth user this Notion connection belongs to — and with it every gallery
+  /// below. NULL only for rows from before accounts, until an administrator claims them.
+  ownerId      String?  @db.Uuid
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   galleries    Gallery[]
+
+  @@index([ownerId])
+}
+
+/// One per Supabase Auth user, created by a trigger on auth.users (see the accounts
+/// migration). Supabase owns identities, passwords and sessions; this is Hallery's part.
+model Profile {
+  userId             String   @id @map("user_id") @db.Uuid
+  username           String?
+  normalizedUsername String?  @unique @map("normalized_username")
+  email              String
+  role               String   @default("user")
+  status             String   @default("active")
+  mustChangePassword Boolean  @default(false) @map("must_change_password")
+  adminMfaRequired   Boolean  @default(false) @map("admin_mfa_required")
+  onboardingState    String   @default("complete") @map("onboarding_state")
+  signupMethod       String   @map("signup_method")
+  hasPassword        Boolean  @default(false) @map("has_password")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  @@map("profiles")
+}
+
+/// Account events without secrets: never passwords, tokens or codes.
+model AccountAuditEvent {
+  id            BigInt   @id @default(autoincrement())
+  actorUserId   String?  @map("actor_user_id") @db.Uuid
+  subjectUserId String?  @map("subject_user_id") @db.Uuid
+  eventType     String   @map("event_type")
+  succeeded     Boolean
+  metadata      Json     @default("{}")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("account_audit_events")
+}
+
+/// Cooldowns, wrong-code counts and per-IP request windows for the sign-in endpoints.
+/// Kept in Postgres because serverless instances share no memory.
+model AuthThrottle {
+  key         String    @id
+  lastSentAt  DateTime?
+  failures    Int       @default(0)
+  windowStart DateTime?
+  hits        Int       @default(0)
+  updatedAt   DateTime  @default(now()) @updatedAt
+
+  @@index([updatedAt])
+}
+
+/// A one-time proof that an emailed code was just entered (reauth or password reset).
+/// Only the SHA-256 of the ticket is stored.
+model AuthTicket {
+  hash      String   @id
+  kind      String
+  userId    String   @db.Uuid
+  sessionId String?
+  email     String?
+  expiresAt DateTime
+
+  @@index([expiresAt])
 }
 
 model Gallery {

@@ -1,6 +1,7 @@
 "use server";
 
 import { db } from "@/lib/db";
+import { currentOwnerId, ownsGallery } from "@/lib/auth/access";
 
 const clamp = (n: number) => Math.min(100, Math.max(0, n));
 
@@ -13,6 +14,7 @@ export async function saveCoverPosition(
 ) {
   const x = clamp(Number(posX) || 50);
   const y = clamp(Number(posY) || 50);
+  if (!(await ownsGallery(await currentOwnerId(), galleryId))) return;
 
   await db.coverPosition.upsert({
     where: { galleryId_notionPageId: { galleryId, notionPageId } },

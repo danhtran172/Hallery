@@ -8,8 +8,8 @@ import { createClient } from "@supabase/supabase-js";
  * cover is stored" would point at a file only one machine had. In the bucket, the PC and
  * every Vercel instance see the same files.
  *
- * Private on purpose: the bytes reach a browser only through /api/covers, behind the app's
- * password. Without SUPABASE_URL and SUPABASE_SECRET_KEY nothing is stored, and covers fall
+ * Private on purpose: the bytes reach a browser only through /api/covers, behind sign-in.
+ * Without SUPABASE_URL and SUPABASE_SECRET_KEY nothing is stored, and covers fall
  * back to Notion's own (expiring) URLs, as they always did for a failed download.
  */
 

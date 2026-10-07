@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
+import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import Link from "next/link";
 import { SettingsHeader, settingsHref } from "@/components/settings-header";
 import { parseGalleryConfig, resolveCardsPerRow } from "@/lib/notion-cover";
@@ -22,8 +23,8 @@ export default async function DisplaySettingsPage({
   const { galleryId } = await params;
   const { prop, view: viewParam, back } = await searchParams;
   const backQuery = typeof back === "string" ? back : undefined;
-  const gallery = await db.gallery.findUnique({
-    where: { id: galleryId },
+  const gallery = await db.gallery.findFirst({
+    where: { id: galleryId, ...galleryOf(await currentOwnerId()) },
     include: {
       workspace: true,
       propertyConfigs: { orderBy: { sortOrder: "asc" } },

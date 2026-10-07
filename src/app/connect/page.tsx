@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { db } from "@/lib/db";
+import { currentOwnerId } from "@/lib/auth/access";
 import { NOTION_CONNECTIONS_HELP_URL, NOTION_INTEGRATIONS_URL } from "@/lib/notion-url";
 import { ConnectForm } from "./connect-form";
 import { Icon } from "@/components/icons";
@@ -50,9 +51,10 @@ const STEPS: { title: string; body: React.ReactNode; action?: { href: string; la
 
 export default async function ConnectPage({ searchParams }: PageProps<"/connect">) {
   const { workspace: workspaceParam, return: returnParam } = await searchParams;
+  const ownerId = await currentOwnerId();
   const reconnect =
     typeof workspaceParam === "string"
-      ? await db.workspace.findUnique({ where: { id: workspaceParam }, select: { id: true, name: true } })
+      ? await db.workspace.findFirst({ where: { id: workspaceParam, ownerId }, select: { id: true, name: true } })
       : null;
   const returnTo = typeof returnParam === "string" && returnParam.startsWith("/") ? returnParam : null;
 

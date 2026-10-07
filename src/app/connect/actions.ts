@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { inspectToken, looksLikeIntegrationToken } from "@/lib/notion";
+import { currentOwnerId } from "@/lib/auth/access";
 
 export type ConnectState = { error: string | null };
 
@@ -22,6 +23,7 @@ const PROBLEM_MESSAGES = {
  * workspace beside the first (which is how three "Second Brain"s once came about).
  */
 export async function connectWorkspace(_prevState: ConnectState, formData: FormData): Promise<ConnectState> {
+  const ownerId = await currentOwnerId();
   const token = String(formData.get("token") ?? "").trim();
   const reconnectId = String(formData.get("workspaceId") ?? "").trim() || null;
 
@@ -41,7 +43,7 @@ export async function connectWorkspace(_prevState: ConnectState, formData: FormD
 
   let workspaceId: string;
   if (reconnectId) {
-    const target = await db.workspace.findUnique({ where: { id: reconnectId } });
+    const target = await db.workspace.findFirst({ where: { id: reconnectId, ownerId } });
     if (!target) return { error: "Workspace cần kết nối lại không còn tồn tại trong Hallery." };
     await db.workspace.update({
       where: { id: target.id },
@@ -49,10 +51,12 @@ export async function connectWorkspace(_prevState: ConnectState, formData: FormD
     });
     workspaceId = target.id;
   } else {
+    // Only this account's own connections: another account pasting the same integration
+    // gets a workspace of its own, never a way into someone else's galleries.
     const known =
-      (await db.workspace.findFirst({ where: { notionBotId: inspection.botId }, orderBy: { createdAt: "asc" } })) ??
-      (await db.workspace.findFirst({ where: { accessToken: token }, orderBy: { createdAt: "asc" } })) ??
-      (await findByStoredToken(inspection.botId));
+      (await db.workspace.findFirst({ where: { ownerId, notionBotId: inspection.botId }, orderBy: { createdAt: "asc" } })) ??
+      (await db.workspace.findFirst({ where: { ownerId, accessToken: token }, orderBy: { createdAt: "asc" } })) ??
+      (await findByStoredToken(ownerId, inspection.botId));
     if (known) {
       await db.workspace.update({
         where: { id: known.id },
@@ -61,7 +65,7 @@ export async function connectWorkspace(_prevState: ConnectState, formData: FormD
       workspaceId = known.id;
     } else {
       const created = await db.workspace.create({
-        data: { name: inspection.workspaceName, accessToken: token, notionBotId: inspection.botId },
+        data: { name: inspection.workspaceName, accessToken: token, notionBotId: inspection.botId, ownerId },
       });
       workspaceId = created.id;
     }
@@ -79,8 +83,8 @@ export async function connectWorkspace(_prevState: ConnectState, formData: FormD
  * Workspaces connected before Hallery recorded bot ids are matched by asking Notion who
  * their stored token belongs to — once, since the answer is saved for next time.
  */
-async function findByStoredToken(botId: string) {
-  const unknown = await db.workspace.findMany({ where: { notionBotId: null }, orderBy: { createdAt: "asc" }, take: 10 });
+async function findByStoredToken(ownerId: string, botId: string) {
+  const unknown = await db.workspace.findMany({ where: { ownerId, notionBotId: null }, orderBy: { createdAt: "asc" }, take: 10 });
   let match: (typeof unknown)[number] | null = null;
   for (const workspace of unknown) {
     const inspection = await inspectToken(workspace.accessToken);
@@ -96,6 +100,8 @@ async function findByStoredToken(botId: string) {
  * Nothing in Notion is touched; reconnecting later starts that workspace afresh.
  */
 export async function removeWorkspace(workspaceId: string): Promise<void> {
+  const ownerId = await currentOwnerId();
+  if (!(await db.workspace.findFirst({ where: { id: workspaceId, ownerId }, select: { id: true } }))) redirect("/");
   const galleries = await db.gallery.findMany({ where: { workspaceId }, select: { id: true } });
   const galleryIds = galleries.map((gallery) => gallery.id);
   // Spelled out rather than left to ON DELETE CASCADE, which SQLite only honours when the
@@ -108,7 +114,7 @@ export async function removeWorkspace(workspaceId: string): Promise<void> {
     db.coverPosition.deleteMany({ where: { galleryId: { in: galleryIds } } }),
     db.gallery.updateMany({ where: { id: { in: galleryIds } }, data: { parentGalleryId: null } }),
     db.gallery.deleteMany({ where: { id: { in: galleryIds } } }),
-    db.workspace.deleteMany({ where: { id: workspaceId } }),
+    db.workspace.deleteMany({ where: { id: workspaceId, ownerId } }),
   ]);
   revalidatePath("/", "layout");
   redirect("/");

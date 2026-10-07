@@ -30,6 +30,8 @@ import { LinkSpinner } from "@/components/link-pending";
 import { Icon, LogoMark, Wordmark } from "@/components/icons";
 import { GalleryGlyph } from "@/components/gallery-glyph";
 import { AppearanceControl } from "@/components/appearance-control";
+import { AccountButton } from "@/components/auth/account-button";
+import type { Account } from "@/lib/auth/account-types";
 import { openSearch } from "@/components/command-palette";
 import { toast } from "@/components/toaster";
 import { useDismiss } from "@/lib/use-dismiss";
@@ -92,10 +94,12 @@ export function GallerySidebar({
   galleries,
   trashed,
   workspaces,
+  account,
 }: {
   galleries: GalleryNode[];
   trashed: TrashedGallery[];
   workspaces: SidebarWorkspace[];
+  account: Account;
 }) {
   const pathname = usePathname();
   const collapsed = useSyncExternalStore(collapseStore.subscribe, collapseStore.get, collapseStore.getServer);
@@ -204,6 +208,7 @@ export function GallerySidebar({
           Kết nối Notion
         </Link>
         <AppearanceControl />
+        <AccountButton account={account} />
       </div>
     </>
   );
@@ -314,6 +319,7 @@ export function GallerySidebar({
         </div>
         <AddGalleryButton workspaces={workspaces} />
         <AppearanceControl compact />
+        <AccountButton account={account} compact />
       </aside>
     </>
   );

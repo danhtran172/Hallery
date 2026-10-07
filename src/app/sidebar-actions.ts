@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
+import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import { nestUnder, reorderBeside, type GalleryNode, type SortAssignment } from "@/lib/gallery-tree";
 
 /**
@@ -11,8 +12,8 @@ import { nestUnder, reorderBeside, type GalleryNode, type SortAssignment } from 
  * then hand in someone else's id, and a move can never span two workspaces — which would
  * put a gallery in a sidebar that does not list it.
  */
-async function siblingsOf(galleryId: string): Promise<{ workspaceId: string; rows: GalleryNode[] } | null> {
-  const gallery = await db.gallery.findUnique({ where: { id: galleryId }, select: { workspaceId: true } });
+async function siblingsOf(ownerId: string, galleryId: string): Promise<{ workspaceId: string; rows: GalleryNode[] } | null> {
+  const gallery = await db.gallery.findFirst({ where: { id: galleryId, ...galleryOf(ownerId) }, select: { workspaceId: true } });
   if (!gallery) return null;
 
   const rows = await db.gallery.findMany({
@@ -53,8 +54,9 @@ async function apply(assignments: SortAssignment[]) {
 
 /** Drops a gallery into another, making it a sub-gallery. `parentId` null lifts it back out. */
 export async function nestGallery(dragId: string, parentId: string | null): Promise<SidebarActionResult> {
+  const ownerId = await currentOwnerId();
   return attempt(async () => {
-    const scope = await siblingsOf(dragId);
+    const scope = await siblingsOf(ownerId, dragId);
     if (!scope) return GONE;
     // A target from another workspace is simply not among the rows, so nestUnder refuses it.
     await apply(nestUnder(scope.rows, dragId, parentId));
@@ -64,8 +66,9 @@ export async function nestGallery(dragId: string, parentId: string | null): Prom
 
 /** Moves a gallery to where a sibling currently sits. */
 export async function reorderGallery(dragId: string, targetId: string): Promise<SidebarActionResult> {
+  const ownerId = await currentOwnerId();
   return attempt(async () => {
-    const scope = await siblingsOf(dragId);
+    const scope = await siblingsOf(ownerId, dragId);
     if (!scope) return GONE;
     await apply(reorderBeside(scope.rows, dragId, targetId));
     return OK;
@@ -79,8 +82,9 @@ export async function reorderGallery(dragId: string, targetId: string): Promise<
 export async function renameGallery(galleryId: string, name: string): Promise<SidebarActionResult> {
   const trimmed = name.trim().slice(0, 120);
   if (!trimmed) return { error: "Tên gallery không được để trống." };
+  const ownerId = await currentOwnerId();
   return attempt(async () => {
-    const { count } = await db.gallery.updateMany({ where: { id: galleryId }, data: { name: trimmed } });
+    const { count } = await db.gallery.updateMany({ where: { id: galleryId, ...galleryOf(ownerId) }, data: { name: trimmed } });
     if (count === 0) return GONE;
     revalidatePath("/", "layout");
     return OK;
@@ -95,8 +99,9 @@ export async function renameGallery(galleryId: string, name: string): Promise<Si
  * them at the top of the sidebar with no hint of where they came from.
  */
 export async function trashGallery(galleryId: string): Promise<SidebarActionResult> {
+  const ownerId = await currentOwnerId();
   return attempt(async () => {
-    const scope = await siblingsOf(galleryId);
+    const scope = await siblingsOf(ownerId, galleryId);
     if (!scope) return GONE;
     const rows = scope.rows;
     const doomed = new Set<string>([galleryId]);
@@ -124,9 +129,10 @@ export async function trashGallery(galleryId: string): Promise<SidebarActionResu
  * in the trash, and a gallery restored into an invisible parent would look like it failed.
  */
 export async function restoreGallery(galleryId: string): Promise<SidebarActionResult> {
+  const ownerId = await currentOwnerId();
   return attempt(async () => {
     const { count } = await db.gallery.updateMany({
-      where: { id: galleryId },
+      where: { id: galleryId, ...galleryOf(ownerId) },
       data: { deletedAt: null, parentGalleryId: null },
     });
     if (count === 0) return GONE;
@@ -160,18 +166,23 @@ async function purge(galleryIds: string[]) {
 
 /** Removes one trashed gallery from Hallery for good. The button behind it asks first. */
 export async function deleteGalleryForever(galleryId: string): Promise<SidebarActionResult> {
+  const ownerId = await currentOwnerId();
   return attempt(async () => {
-    const gallery = await db.gallery.findFirst({ where: { id: galleryId, deletedAt: { not: null } }, select: { id: true } });
+    const gallery = await db.gallery.findFirst({
+      where: { id: galleryId, deletedAt: { not: null }, ...galleryOf(ownerId) },
+      select: { id: true },
+    });
     if (!gallery) return GONE;
     await purge([gallery.id]);
     return OK;
   });
 }
 
-/** Empties the whole trash. */
+/** Empties the account's whole trash. */
 export async function emptyTrash(): Promise<SidebarActionResult> {
+  const ownerId = await currentOwnerId();
   return attempt(async () => {
-    const trashed = await db.gallery.findMany({ where: { deletedAt: { not: null } }, select: { id: true } });
+    const trashed = await db.gallery.findMany({ where: { deletedAt: { not: null }, ...galleryOf(ownerId) }, select: { id: true } });
     await purge(trashed.map((gallery) => gallery.id));
     return OK;
   });

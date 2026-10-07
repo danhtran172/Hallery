@@ -22,6 +22,7 @@ import {
   type NotionImage,
 } from "@/lib/cover-write";
 import { db } from "@/lib/db";
+import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import { getGalleryNotionSnapshot, patchGalleryNotionSnapshot, snapshotPage } from "@/lib/gallery-notion-cache";
 import { getNotionClient } from "@/lib/notion";
 import { FORM_FIELD_MANIFEST, buildPropertyUpdate, isUnchangedValue } from "@/lib/notion-write";
@@ -92,8 +93,9 @@ export async function saveItem(
   _prevState: SaveItemState,
   formData: FormData,
 ): Promise<SaveItemState> {
-  const gallery = await db.gallery.findUnique({
-    where: { id: galleryId },
+  const ownerId = await currentOwnerId();
+  const gallery = await db.gallery.findFirst({
+    where: { id: galleryId, ...galleryOf(ownerId) },
     include: { workspace: true, views: { select: { layoutConfig: true } } },
   });
   if (!gallery) return { error: "Gallery không còn tồn tại." };
