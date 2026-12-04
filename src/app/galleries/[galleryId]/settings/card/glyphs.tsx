@@ -1,16 +1,16 @@
 import { ARRANGEMENTS, type ArrangementId } from "@/lib/card-layout";
 
 /**
- * Diagrams for the layout pickers, in the Card Detail builder's visual language: a soft
- * frame, cells that fill it, emerald when chosen. The cover reads solid where a content
- * box reads outlined, so the two stay apart at this size.
+ * Diagrams for the layout pickers: a soft frame, cells that fill it, the accent colour when
+ * chosen. The cover reads solid where a content box reads outlined, so the two stay apart at
+ * this size. Drawn in theme tokens, so they follow the accent and dark mode.
  */
 
-const FRAME = "shrink-0 rounded-sm bg-stone-200/70 p-1";
+const FRAME = "shrink-0 rounded-sm bg-subtle p-1 ring-1 ring-line";
 
-const cover = (selected: boolean) => `rounded-[2px] ${selected ? "bg-emerald-400/80" : "bg-stone-400/70"}`;
+const cover = (selected: boolean) => `rounded-[2px] ${selected ? "bg-brand/70" : "bg-faint/45"}`;
 const cell = (selected: boolean) =>
-  `rounded-[2px] border ${selected ? "border-emerald-400 bg-emerald-100" : "border-stone-300 bg-stone-100"}`;
+  `rounded-[2px] border ${selected ? "border-brand/60 bg-brand-soft" : "border-line-strong bg-surface"}`;
 
 export function ArrangementGlyph({ id, selected }: { id: ArrangementId; selected: boolean }) {
   const spec = ARRANGEMENTS[id];
@@ -84,14 +84,17 @@ export function RatioGlyph({
   ratio,
   selected,
   round,
+  small = false,
 }: {
   ratio: string;
   selected: boolean;
   /** Draw the frame's fill as a circle, for the round member of the symmetric family. */
   round?: boolean;
+  /** The compact size the inline shape picker uses. */
+  small?: boolean;
 }) {
   return (
-    <span aria-hidden className={`flex h-10 w-14 items-center justify-center ${FRAME}`}>
+    <span aria-hidden className={`flex items-center justify-center ${small ? "h-7 w-9" : "h-10 w-14"} ${FRAME}`}>
       <span
         className={`max-h-full max-w-full ${cover(selected)} ${round ? "!rounded-full" : ""}`}
         style={{ aspectRatio: ratio.replace(":", " / "), height: "100%" }}

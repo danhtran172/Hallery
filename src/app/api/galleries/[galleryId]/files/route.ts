@@ -62,7 +62,8 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/gallerie
     file = null;
   }
 
-  if (!file || !isFresh(file)) {
+  // A native gallery has no Notion page to ask; its snapshot holds the only copy.
+  if ((!file || !isFresh(file)) && gallery.source !== "native") {
     try {
       const page = await getNotionClient(gallery.workspace.accessToken).pages.retrieve({ page_id: pageId });
       file = isFullPage(page) ? fileAt(page, propertyId, index) : null;
@@ -74,5 +75,6 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/gallerie
 
   const target = safeHref(file.type === "external" ? file.external.url : file.file.url);
   if (!target) return new Response("Đường dẫn tệp không hợp lệ.", { status: 400 });
-  return Response.redirect(target, 302);
+  // A native gallery's file is a path on this app; a redirect needs it absolute.
+  return Response.redirect(new URL(target, request.url), 302);
 }

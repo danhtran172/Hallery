@@ -11,6 +11,8 @@ import { databaseIdOf, dataSourceTitle, listParentPages, listSharedDataSources, 
 import { getDataSourceEmoji } from "@/lib/notion-schema";
 import { PROPERTY_PREFIX } from "@/lib/notion-cover";
 import { notionPropertiesOf, validateNewDatabase, type NewDatabaseInput } from "@/lib/new-database";
+import { createNativeGallery } from "@/lib/native-store";
+import { hasNotion } from "@/lib/workspace-kind";
 
 type Failure = { error: string };
 
@@ -150,11 +152,12 @@ function createFailureText(error: unknown): string {
 }
 
 /**
- * Creates a database in Notion under a page the owner picked, then opens it as a gallery —
- * a tab of `parentGalleryId` when given. The single schema write Hallery makes, and only
- * for a database that did not exist a moment ago.
+ * Creates a database and opens it as a gallery — a tab of `parentGalleryId` when given.
+ * Kept in Hallery's own tables, or created in Notion under a page the owner picked: the
+ * single Notion schema write Hallery makes, and only for a database that did not exist a
+ * moment ago.
  */
-export async function createNotionDatabase(
+export async function createDatabase(
   workspaceId: string,
   input: NewDatabaseInput,
   parentGalleryId: string | null = null,
@@ -169,6 +172,10 @@ export async function createNotionDatabase(
   const checked = validateNewDatabase(input);
   if (!checked.ok) return { error: checked.error };
   const value = checked.value;
+  if (value.home === "hallery") return createNativeDatabase(workspaceId, value, parentGalleryId);
+  if (!hasNotion(workspace)) {
+    return { error: "Workspace này chưa kết nối Notion — tạo database lưu trên Hallery, hoặc kết nối Notion trước." };
+  }
 
   const notion = getNotionClient(workspace.accessToken);
   let dataSourceId: string;
@@ -223,5 +230,38 @@ export async function createNotionDatabase(
   } catch (error) {
     console.error("New database landed in Notion but not in Hallery", error);
     return { error: landed };
+  }
+}
+
+/**
+ * A database kept in Hallery's own tables. Nothing is created in Notion: the columns and
+ * every record live in Supabase, and Hallery owns its structure as well as its values.
+ */
+async function createNativeDatabase(
+  workspaceId: string,
+  value: NewDatabaseInput,
+  parentGalleryId: string | null,
+): Promise<{ galleryId: string } | Failure> {
+  // As for Notion: a first Files column becomes the cards' cover and the form's picture.
+  const files = value.properties.find((property) => property.type === "files");
+  const displayConfig = files
+    ? JSON.stringify({ coverSource: `${PROPERTY_PREFIX}${files.name}`, formCoverTarget: `${PROPERTY_PREFIX}${files.name}` })
+    : undefined;
+  try {
+    const gallery = await createNativeGallery({
+      workspaceId,
+      name: value.title,
+      icon: value.icon || null,
+      titleName: value.titleName,
+      columns: value.properties,
+      parentGalleryId,
+      displayConfig,
+      categoryTable: value.kind === "category",
+    });
+    revalidatePath("/", "layout");
+    return { galleryId: gallery.id };
+  } catch (error) {
+    console.error("Native database create failed", error);
+    return { error: "Không tạo được database. Thử lại sau giây lát." };
   }
 }

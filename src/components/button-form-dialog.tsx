@@ -14,6 +14,7 @@ import { saveItem } from "@/app/galleries/[galleryId]/items/[pageId]/actions";
 import type { CardEligibleProperty, ResolvedCardLayout } from "@/lib/card-layout";
 import { getEditableValue } from "@/lib/notion-schema";
 import { FORM_FIELD_MANIFEST } from "@/lib/notion-write";
+import { confirmDiscard } from "@/components/confirm-dialog";
 
 function hasFields(layout: ResolvedCardLayout<CardEligibleProperty>): boolean {
   return Object.values(layout.regions).some((grid) => grid.boxes.some((box) => box.fields.some((field) => field.property)));
@@ -50,8 +51,8 @@ export function ButtonFormDialog({ target, onClose }: { target: ButtonFormTarget
     };
   }, [target]);
 
-  const requestClose = () => {
-    if (latest.current.dirty && !window.confirm("Bỏ các thay đổi chưa lưu?")) return;
+  const requestClose = async () => {
+    if (latest.current.dirty && !(await confirmDiscard())) return;
     latest.current.onClose();
   };
   const requestCloseRef = useRef(requestClose);

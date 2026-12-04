@@ -6,10 +6,6 @@ export default function ItemDetailModalLoading() {
     <ItemDetailModal>
       <div aria-busy="true" aria-label="Đang tải item" className="flex flex-col gap-5 pt-2">
         <div className="skeleton h-9 w-2/3 rounded-xl" />
-        <div className="flex gap-2">
-          <div className="skeleton h-9 w-20 rounded-full" />
-          <div className="skeleton h-9 w-36 rounded-full" />
-        </div>
         <div className="flex flex-col gap-5 sm:flex-row">
           <div className="skeleton aspect-[3/4] w-full rounded-3xl sm:w-2/5" />
           <div className="flex flex-1 flex-col gap-3">

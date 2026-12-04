@@ -108,10 +108,11 @@ export default async function CardLayoutSettingsPage({
       : {};
 
   return (
-    <div className="flex w-full flex-1 flex-col px-5 py-6 sm:px-8">
+    <div className="@container flex w-full flex-1 animate-page-in flex-col px-5 py-6 sm:px-8">
       <SettingsHeader
         galleryId={galleryId}
         galleryName={gallery.name}
+        native={gallery.source === "native"}
         viewId={view.id}
         viewType={viewType}
         back={typeof back === "string" ? back : undefined}

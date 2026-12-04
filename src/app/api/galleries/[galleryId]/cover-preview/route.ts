@@ -36,7 +36,8 @@ async function resolveCoverSource(galleryId: string, pageId: string, viewId: str
   const legacyConfig = parseGalleryConfig(gallery.displayConfig);
   const view = gallery.views.find((entry) => entry.id === viewId) ?? gallery.views[0];
   const config = view ? parseViewLayoutConfig(view.layoutConfig, legacyConfig) : legacyConfig;
-  if (config.coverSource === CONTENT_IMAGE) {
+  // A native record's body picture rides on the snapshot page like any other source.
+  if (config.coverSource === CONTENT_IMAGE && gallery.source !== "native") {
     return resolveContentImage(gallery.workspace.accessToken, pageId);
   }
 

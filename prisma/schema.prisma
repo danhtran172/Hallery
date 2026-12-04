@@ -99,8 +99,15 @@ model Gallery {
   id                 String    @id @default(cuid())
   workspaceId        String
   workspace          Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  /// For a native gallery born in Hallery these are ids Hallery made up in Notion's format,
+  /// so everything keyed by them works the same; a converted one keeps its Notion ids.
   notionDatabaseId   String
   notionDataSourceId String
+  /// Where the data lives. "notion": a Notion database Hallery reads and writes values in.
+  /// "native": Hallery's own tables (NativeProperty / NativeItem) — Notion is never called.
+  source             String    @default("notion")
+  /// When a Notion gallery became native. Its Notion database is left as it was, unsynced.
+  convertedAt        DateTime?
   name               String
   icon               String?
   description        String?
@@ -126,6 +133,9 @@ model Gallery {
   categoryAxes       CategoryAxis[]
   views              GalleryView[]
   notionCache        GalleryNotionCache?
+  nativeProperties   NativeProperty[]
+  nativeItems        NativeItem[]
+  itemImages         ItemImage[]
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
@@ -261,4 +271,67 @@ model PropertyConfig {
   updatedAt          DateTime @updatedAt
 
   @@unique([galleryId, notionPropertyId])
+}
+
+/// One column of a native gallery — what Notion's data source schema holds for a Notion
+/// one. `config` is the type's own part of that schema (select options, number format,
+/// relation target…), in Notion's shape, so the snapshot built from it reads the same.
+model NativeProperty {
+  galleryId String
+  gallery   Gallery  @relation(fields: [galleryId], references: [id], onDelete: Cascade)
+  /// Kept from Notion on conversion ("title", "%3AqT"…); a short random id otherwise.
+  id        String
+  name      String
+  type      String
+  config    Json     @default("{}")
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@id([galleryId, id])
+  @@unique([galleryId, name])
+}
+
+/// One record of a native gallery. Values are stored in Notion's page-value shape keyed by
+/// property id, so a rename touches no item and every renderer reads them unchanged.
+model NativeItem {
+  galleryId    String
+  gallery      Gallery   @relation(fields: [galleryId], references: [id], onDelete: Cascade)
+  /// A uuid; a converted item keeps its Notion page id, so covers, cover positions and
+  /// relation links keyed by it carry over. Unique per gallery only: two workspaces can
+  /// each convert the same Notion database.
+  id           String
+  properties   Json      @default("{}")
+  icon         Json?
+  cover        Json?
+  /// What a Notion page's first body image was — the content-image cover source. Native
+  /// items have no body, so the picture is all that is kept of it.
+  contentImage String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+
+  @@id([galleryId, id])
+  @@index([galleryId, updatedAt])
+}
+
+/// One picture in a Hallery-only image property ("Ảnh preview") of one item — the strip of
+/// up to six pictures the hover preview and the Card Detail show. The property itself is
+/// defined in the gallery's displayConfig (`imageSets`); Notion never sees either, so it
+/// works the same for a Notion gallery and a native one. Bytes live in the private `files`
+/// bucket under the gallery's folder, as a Full HD WebP plus a small thumbnail.
+model ItemImage {
+  id        String   @id @default(cuid())
+  galleryId String
+  gallery   Gallery  @relation(fields: [galleryId], references: [id], onDelete: Cascade)
+  /// The Notion page id, or a native item's id — a converted item keeps it.
+  pageId    String
+  /// The image property's id (`hallery-images:…`).
+  setId     String
+  fileKey   String
+  thumbKey  String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@index([galleryId, pageId])
 }

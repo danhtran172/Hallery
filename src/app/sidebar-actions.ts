@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
+import { removeNativeFiles } from "@/lib/native-files";
 import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import { nestUnder, reorderBeside, type GalleryNode, type SortAssignment } from "@/lib/gallery-tree";
 
@@ -143,7 +144,8 @@ export async function restoreGallery(galleryId: string): Promise<SidebarActionRe
 
 /**
  * Deletes Hallery's own records for trashed galleries — display config, layouts, views,
- * category axes, the cached snapshot — and nothing in Notion. Only galleries already in the
+ * category axes, the cached snapshot — and nothing in Notion. A native gallery's records
+ * and files are Hallery's own too, and go for good with it. Only galleries already in the
  * trash qualify, so a stale button can never reach a live one.
  *
  * Children are deleted explicitly rather than left to ON DELETE CASCADE, which SQLite only
@@ -157,10 +159,14 @@ async function purge(galleryIds: string[]) {
     db.galleryView.deleteMany({ where: { galleryId: { in: galleryIds } } }),
     db.galleryNotionCache.deleteMany({ where: { galleryId: { in: galleryIds } } }),
     db.coverPosition.deleteMany({ where: { galleryId: { in: galleryIds } } }),
+    db.nativeItem.deleteMany({ where: { galleryId: { in: galleryIds } } }),
+    db.nativeProperty.deleteMany({ where: { galleryId: { in: galleryIds } } }),
+    db.itemImage.deleteMany({ where: { galleryId: { in: galleryIds } } }),
     // Anything still pointing at a purged gallery climbs to the top level instead.
     db.gallery.updateMany({ where: { parentGalleryId: { in: galleryIds } }, data: { parentGalleryId: null } }),
     db.gallery.deleteMany({ where: { id: { in: galleryIds }, deletedAt: { not: null } } }),
   ]);
+  for (const galleryId of galleryIds) await removeNativeFiles(galleryId).catch(() => undefined);
   revalidatePath("/", "layout");
 }
 

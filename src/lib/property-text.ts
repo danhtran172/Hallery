@@ -1,6 +1,24 @@
 import type { PageObjectResponse } from "@notionhq/client";
+import { colorLabel, parseColorValue } from "@/lib/color-value";
+import { parseKeyValue } from "@/lib/key-value";
+import { parseCategoryEntries } from "@/lib/category-ref";
 
 type PropertyValue = PageObjectResponse["properties"][string];
+
+/** Hallery's own kinds, which Notion's value types do not list: their names as text. */
+function halleryText(value: PropertyValue): string | null {
+  const own = value as unknown as { type: string; color?: unknown; key?: unknown; category?: unknown };
+  if (own.type === "color") return colorLabel(parseColorValue(own.color));
+  if (own.type === "key") return parseKeyValue(own.key)?.text ?? "";
+  if (own.type === "category") return categoryNames(value).join(", ");
+  return null;
+}
+
+/** The names of the categories a Category value holds. */
+export function categoryNames(value: PropertyValue | undefined): string[] {
+  const own = value as unknown as { type?: string; category?: unknown } | undefined;
+  return own?.type === "category" ? parseCategoryEntries(own.category).map((entry) => entry.name) : [];
+}
 
 /**
  * Plain-text rendering of a property value, for places that need a preview string rather
@@ -8,6 +26,8 @@ type PropertyValue = PageObjectResponse["properties"][string];
  * to fit in an attribute or a single line.
  */
 export function plainTextValue(value: PropertyValue): string {
+  const own = halleryText(value);
+  if (own !== null) return own;
   switch (value.type) {
     case "title":
       return value.title.map((t) => t.plain_text).join("");

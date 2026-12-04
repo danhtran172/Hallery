@@ -3,7 +3,13 @@ import Link from "next/link";
 import { formatDateByGranularity, formatDateRange, formatDuration, type DisplayConfig } from "@/lib/display-config";
 import { displayUrl, looksLikeUrl, notionPageUrl, safeHref } from "@/lib/notion-url";
 import type { RenderContext } from "@/lib/property-render";
+import { pillColorClass } from "@/lib/pill-colors";
 import { NativeButton } from "@/components/native-button";
+import { ColorChip, ColorSwatch } from "@/components/color-swatch";
+import { colorLabel, parseColorValue } from "@/lib/color-value";
+import { parseKeyValue } from "@/lib/key-value";
+import { parseCategoryEntries, type CategoryEntry } from "@/lib/category-ref";
+import { itemHref } from "@/lib/property-render";
 
 type PropertyValueResponse = PageObjectResponse["properties"][string];
 type RollupItem = { type: string; [key: string]: unknown };
@@ -25,6 +31,23 @@ export function PropertyValue({
   context?: RenderContext;
 }) {
   const cfg = displayConfig ?? {};
+  // Hallery's own kinds (native galleries only) are outside Notion's value types.
+  const own = value as unknown as { type: string; color?: unknown; key?: unknown; category?: unknown; gallery_id?: unknown };
+  if (own.type === "color") return <ColorValueView raw={own.color} cfg={cfg} />;
+  if (own.type === "key") {
+    const key = parseKeyValue(own.key);
+    return key ? <span className="font-mono text-[0.92em] tabular-nums">{key.text}</span> : <Empty />;
+  }
+  if (own.type === "category") {
+    return (
+      <CategoryValue
+        entries={parseCategoryEntries(own.category)}
+        galleryId={typeof own.gallery_id === "string" ? own.gallery_id : ""}
+        cfg={cfg}
+        context={context}
+      />
+    );
+  }
   switch (value.type) {
     case "title":
       return value.title.length ? <RichText items={value.title} /> : <Empty />;
@@ -228,6 +251,76 @@ export function RichText({ items }: { items: RichTextItemResponse[] }) {
   );
 }
 
+/* ── Hallery's own: colour and Category ────────────────────────────────── */
+
+/** A colour: the bead with its name (default), the bead alone, or a tinted pill. */
+function ColorValueView({ raw, cfg }: { raw: unknown; cfg: DisplayConfig }) {
+  const color = parseColorValue(raw);
+  if (!color) return <Empty />;
+  if (cfg.kind === "dot") return <ColorSwatch value={color} size={18} />;
+  if (cfg.kind === "chip") return <ColorChip value={color}>{colorLabel(color)}</ColorChip>;
+  return (
+    <span className="inline-flex max-w-full items-center gap-1.5 align-middle">
+      <ColorSwatch value={color} size={16} title={null} />
+      <span className="truncate">{colorLabel(color)}</span>
+    </span>
+  );
+}
+
+/**
+ * Categories picked from a Category table: a pill each, tinted with the category's own
+ * colour, opening that category in Hallery. Away from a card, the fields the column shows
+ * follow each pill.
+ */
+function CategoryValue({
+  entries,
+  galleryId,
+  cfg,
+  context,
+}: {
+  entries: CategoryEntry[];
+  galleryId: string;
+  cfg: DisplayConfig;
+  context?: RenderContext;
+}) {
+  if (!entries.length) return <Empty />;
+  if (cfg.kind === "text") {
+    return <span>{entries.map((entry) => withAffixes(entry.name, cfg)).join(", ")}</span>;
+  }
+  const detailed = context && context.surface !== "card";
+  const pill = (entry: CategoryEntry) => {
+    const label = withAffixes(entry.name, cfg);
+    return galleryId && context ? (
+      <Link href={itemHref(galleryId, entry.id)} scroll={false} className={`${INTERACTIVE} max-w-full hover:opacity-80`} title={`Mở ${entry.name}`}>
+        <ColorChip value={entry.color}>{label}</ColorChip>
+      </Link>
+    ) : (
+      <ColorChip value={entry.color}>{label}</ColorChip>
+    );
+  };
+  return (
+    <span className={`inline-flex max-w-full flex-wrap gap-1 ${detailed ? "flex-col items-start" : ""}`}>
+      {entries.map((entry) =>
+        detailed && entry.fields.length ? (
+          <span key={entry.id} className="inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5">
+            {pill(entry)}
+            {entry.fields.map((field) => (
+              <span key={field.name} className="inline-flex items-center gap-1 text-xs text-muted">
+                {field.color && <ColorSwatch value={field.color} size={12} title={null} />}
+                <span className="text-faint">{field.name}:</span> {field.text || "—"}
+              </span>
+            ))}
+          </span>
+        ) : (
+          <span key={entry.id} className="max-w-full">
+            {pill(entry)}
+          </span>
+        ),
+      )}
+    </span>
+  );
+}
+
 /* ── Select-like ───────────────────────────────────────────────────────── */
 
 function SelectOption({ name, color, cfg }: { name: string; color: string; cfg: DisplayConfig }) {
@@ -235,24 +328,12 @@ function SelectOption({ name, color, cfg }: { name: string; color: string; cfg: 
   return <Pill color={color}>{withAffixes(name, cfg)}</Pill>;
 }
 
-const PILL_COLORS: Record<string, string> = {
-  default: "bg-stone-100 text-stone-700",
-  gray: "bg-stone-200 text-stone-700",
-  brown: "bg-amber-100 text-amber-900",
-  orange: "bg-orange-100 text-orange-800",
-  yellow: "bg-yellow-100 text-yellow-800",
-  green: "bg-emerald-100 text-emerald-800",
-  blue: "bg-sky-100 text-sky-800",
-  purple: "bg-purple-100 text-purple-800",
-  pink: "bg-pink-100 text-pink-800",
-  red: "bg-red-100 text-red-800",
-};
 
 function Pill({ color, children }: { color: string; children: React.ReactNode }) {
   return (
     <span
       className={`inline-block max-w-full truncate rounded-full px-2.5 py-0.5 align-middle text-xs font-medium ${
-        PILL_COLORS[color] ?? PILL_COLORS.default
+        pillColorClass(color)
       }`}
     >
       {children}

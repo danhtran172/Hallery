@@ -7,6 +7,9 @@ import { renameGallery } from "@/app/sidebar-actions";
 import { setGalleryViewType } from "@/app/galleries/[galleryId]/view-actions";
 import { Icon, type IconName } from "@/components/icons";
 import { toast } from "@/components/toaster";
+import { ConvertGalleryDialog } from "@/components/convert-gallery-dialog";
+import { PreviewEditorDialog, Switch, type PreviewEditorData } from "@/components/preview-editor-dialog";
+import { setPreviewEnabled } from "@/app/galleries/[galleryId]/preview-actions";
 import { useDismiss } from "@/lib/use-dismiss";
 import type { ViewType } from "@/lib/table-layout";
 
@@ -32,7 +35,9 @@ export function GalleryHeader({
   meta,
   settingsByType,
   notionUrl,
+  native,
   actions,
+  preview,
 }: {
   galleryId: string;
   viewId: string;
@@ -41,13 +46,44 @@ export function GalleryHeader({
   crumbs: React.ReactNode;
   meta: React.ReactNode;
   settingsByType: Record<ViewType, SettingsLink[]>;
-  notionUrl: string;
+  /** The Notion database behind it; null for a native gallery, which has none it reads. */
+  notionUrl: string | null;
+  /** Kept in Hallery: no Notion link, and nothing to convert. */
+  native: boolean;
   actions: React.ReactNode;
+  /** The hover preview of this view: switched in the menu, arranged in its own dialog. */
+  preview: PreviewEditorData;
 }) {
   const router = useRouter();
   const [renaming, setRenaming] = useState(false);
   const [pending, startTransition] = useTransition();
   const [open, setOpen] = useState(false);
+  const [converting, setConverting] = useState(false);
+  const [editingPreview, setEditingPreview] = useState(false);
+  // The switch shows its new state at once; a failure puts it back.
+  const [previewOn, setPreviewOn] = useState(preview.config.enabled);
+  const [lastPreview, setLastPreview] = useState(`${viewId}:${preview.config.enabled}`);
+  if (lastPreview !== `${viewId}:${preview.config.enabled}`) {
+    setLastPreview(`${viewId}:${preview.config.enabled}`);
+    setPreviewOn(preview.config.enabled);
+  }
+  const [togglingPreview, startPreviewToggle] = useTransition();
+
+  function togglePreview(next: boolean) {
+    setPreviewOn(next);
+    startPreviewToggle(async () => {
+      try {
+        const result = await setPreviewEnabled(galleryId, viewId, next);
+        if (result.error) {
+          setPreviewOn(!next);
+          toast(result.error, "error");
+        } else router.refresh();
+      } catch {
+        setPreviewOn(!next);
+        toast("Không đổi được preview. Thử lại sau giây lát.", "error");
+      }
+    });
+  }
   const menuRef = useRef<HTMLDivElement>(null);
   useDismiss(menuRef, open, () => setOpen(false));
   // Shows the new name at once; the server's answer replaces it either way.
@@ -175,6 +211,24 @@ export function GalleryHeader({
                   </span>
                 </Link>
               ))}
+              {type === "gallery" && (
+                <div className="menu-item items-start gap-2.5 py-2.5 hover:bg-transparent">
+                  <Icon name="eye" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpen(false);
+                      setEditingPreview(true);
+                    }}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <span className="block font-medium text-ink hover:underline">Preview khi hover…</span>
+                    <span className="block text-xs text-muted">Xem nhanh item khi rê chuột lên card</span>
+                  </button>
+                  <Switch checked={previewOn} onChange={togglePreview} label="Bật preview khi hover" disabled={togglingPreview} />
+                </div>
+              )}
               <div className="my-1 h-px bg-line" />
               <button
                 type="button"
@@ -188,15 +242,43 @@ export function GalleryHeader({
                 <Icon name="pencil" />
                 Đổi tên gallery
               </button>
-              <a role="menuitem" href={notionUrl} target="_blank" rel="noreferrer" className="menu-item">
-                <Icon name="external" />
-                Mở database trong Notion
-              </a>
+              {notionUrl && (
+                <a role="menuitem" href={notionUrl} target="_blank" rel="noreferrer" className="menu-item">
+                  <Icon name="external" />
+                  Mở database trong Notion
+                </a>
+              )}
+              {!native && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpen(false);
+                    setConverting(true);
+                  }}
+                  className="menu-item items-start py-2.5"
+                >
+                  <Icon name="database" />
+                  <span className="min-w-0 text-left">
+                    <span className="block font-medium text-ink">Chuyển sang lưu trên Hallery…</span>
+                    <span className="block text-xs text-muted">Sao chép dữ liệu về, thôi đọc từ Notion</span>
+                  </span>
+                </button>
+              )}
             </div>
           )}
         </div>
         {actions}
       </div>
+      {editingPreview && (
+        <PreviewEditorDialog
+          galleryId={galleryId}
+          viewId={viewId}
+          data={{ ...preview, config: { ...preview.config, enabled: previewOn } }}
+          onClose={() => setEditingPreview(false)}
+        />
+      )}
+      {converting && <ConvertGalleryDialog galleryId={galleryId} name={shown} onClose={() => setConverting(false)} />}
     </header>
   );
 }

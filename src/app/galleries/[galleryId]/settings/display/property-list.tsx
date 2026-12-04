@@ -140,7 +140,7 @@ function PropertyLink({
       <span className="min-w-0 flex-1 truncate" title={property.notionPropertyName}>
         {property.displayName ?? property.notionPropertyName}
       </span>
-      <span className="shrink-0 font-mono text-[10px] text-faint">{property.typeLabel}</span>
+      <span className="shrink-0 text-[11px] text-faint">{property.typeLabel}</span>
     </Link>
   );
 }

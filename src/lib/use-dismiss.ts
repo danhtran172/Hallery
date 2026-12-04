@@ -10,6 +10,8 @@ export function useDismiss(ref: RefObject<HTMLElement | null>, open: boolean, cl
   useEffect(() => {
     if (!open) return;
     const onDown = (event: PointerEvent) => {
+      // A confirmation asked from inside the popover is part of using it, not a press outside.
+      if (event.target instanceof Element && event.target.closest("[data-confirm-dialog]")) return;
       if (!ref.current?.contains(event.target as Node)) close();
     };
     const onKey = (event: KeyboardEvent) => {

@@ -77,7 +77,6 @@ export function NativeButton({
         label={pending ? "Đang chạy…" : status?.ok ? `✓ ${label}` : label}
         icon={pending || status?.ok ? undefined : icon}
         color={color}
-        compact={compact}
         onClick={press}
         disabled={pending}
         title={status && !status.ok ? status.message : undefined}
@@ -101,7 +100,6 @@ export function ButtonFace({
   label,
   icon,
   color,
-  compact,
   onClick,
   disabled,
   title,
@@ -109,7 +107,6 @@ export function ButtonFace({
   label: string;
   icon?: string;
   color?: ButtonColor;
-  compact?: boolean;
   onClick?: (event: React.MouseEvent) => void;
   disabled?: boolean;
   title?: string;
@@ -120,9 +117,7 @@ export function ButtonFace({
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className={`btn pointer-events-auto max-w-full ${BUTTON_COLOR_CLASSES[color ?? "default"]} ${
-        compact ? "btn-sm" : ""
-      }`}
+      className={`btn btn-pill pointer-events-auto max-w-full ${BUTTON_COLOR_CLASSES[color ?? "default"]}`}
     >
       {icon && <span aria-hidden="true">{icon}</span>}
       <span className="truncate">{label}</span>

@@ -18,7 +18,7 @@ import {
   type ViewType,
 } from "@/lib/table-layout";
 import { isFullDataSource } from "@notionhq/client";
-import { getNotionClient } from "@/lib/notion";
+import { workspaceClient } from "@/lib/gallery-client";
 import { addRelationGalleries } from "@/lib/relation-galleries";
 
 type ViewQueryInput = { filters: Filter[]; sorts: SortKey[]; groupBy: string | null };
@@ -124,7 +124,7 @@ export async function refreshRelationGalleries(galleryId: string): Promise<ViewA
   if (!(await owned(galleryId))) return GONE;
   const gallery = await db.gallery.findUnique({ where: { id: galleryId }, include: { workspace: true } });
   if (!gallery) return { error: "Gallery không còn tồn tại." };
-  const notion = getNotionClient(gallery.workspace.accessToken);
+  const notion = workspaceClient(gallery.workspace);
   try {
     const dataSource = await notion.dataSources.retrieve({ data_source_id: gallery.notionDataSourceId });
     if (!isFullDataSource(dataSource)) return { error: "Không đọc được cấu trúc database." };

@@ -7,7 +7,7 @@ import { getGalleryNotionSnapshot, type GalleryNotionSnapshot } from "@/lib/gall
 import { isNotionAccessError } from "@/lib/notion-errors";
 import { NotionProblemState } from "@/components/notion-problem";
 import { SettingsHeader } from "@/components/settings-header";
-import { SELECT_AXIS_TYPES, listAxisCandidates } from "@/lib/category";
+import { listAxisCandidates } from "@/lib/category";
 import { viewTypeOf } from "@/lib/gallery-view";
 import { CategoryForm } from "./category-form";
 
@@ -59,10 +59,11 @@ export default async function CategorySettingsPage({
   const orphans = gallery.categoryAxes.filter((axis) => !liveIds.has(axis.notionPropertyId));
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-5 py-8 sm:px-8 sm:py-10">
+    <div className="mx-auto w-full max-w-3xl animate-page-in px-5 py-8 sm:px-8 sm:py-10">
       <SettingsHeader
         galleryId={galleryId}
         galleryName={gallery.name}
+        native={gallery.source === "native"}
         viewId={viewId}
         viewType={viewTypeOf(gallery.views.find((view) => view.id === viewId) ?? gallery.views[0])}
         back={backQuery}
@@ -88,11 +89,6 @@ export default async function CategorySettingsPage({
           candidates={candidates.map((candidate) => ({ ...candidate, chosen: chosenIds.has(candidate.id) }))}
         />
       )}
-
-      <p className="mt-8 text-xs text-faint">
-        Trục kiểu {SELECT_AXIS_TYPES.join(" / ")} không tốn thêm request nào — giá trị đã có sẵn trong dữ liệu Gallery
-        vừa tải.
-      </p>
     </div>
   );
 }

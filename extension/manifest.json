@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Hallery Clipper",
+  "short_name": "Hallery",
+  "version": "0.1.0",
+  "description": "Lưu nhanh trang web đang xem thành một item trong Hallery — tự lấy tiêu đề, ảnh, tác giả, tag…",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "action": {
+    "default_title": "Lưu vào Hallery (Alt+Shift+S)",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": ["sidePanel", "storage", "scripting", "contextMenus", "activeTab"],
+  "host_permissions": ["<all_urls>"],
+  "commands": {
+    "open-clipper": {
+      "suggested_key": { "default": "Alt+Shift+S" },
+      "description": "Mở Hallery Clipper cho trang đang xem"
+    }
+  }
+}

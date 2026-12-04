@@ -82,17 +82,17 @@ export function LayoutPanel({
                   aria-pressed={selected}
                   onClick={() => onRatio(option)}
                   className={`flex items-center gap-2 rounded-md border px-2 py-1.5 ${
-                    selected ? "border-brand bg-brand-soft" : "border-line-strong hover:border-stone-500"
+                    selected ? "border-brand bg-brand-soft" : "border-line-strong hover:border-faint"
                   }`}
                 >
-                  <span aria-hidden className="flex h-4 w-12 shrink-0 gap-0.5 rounded-sm bg-stone-200/70 p-0.5">
+                  <span aria-hidden className="flex h-4 w-12 shrink-0 gap-0.5 rounded-sm bg-subtle p-0.5 ring-1 ring-line">
                     <span
-                      className={`rounded-[1px] ${selected ? "bg-emerald-400/80" : "bg-stone-400/70"}`}
+                      className={`rounded-[1px] ${selected ? "bg-brand/70" : "bg-faint/45"}`}
                       style={{ width: `${option[0]}%` }}
                     />
                     <span
                       className={`flex-1 rounded-[1px] border ${
-                        selected ? "border-emerald-400 bg-emerald-100" : "border-line-strong bg-stone-100"
+                        selected ? "border-brand/60 bg-brand-soft" : "border-line-strong bg-surface"
                       }`}
                     />
                   </span>
@@ -130,15 +130,15 @@ function AlignChooser({ value, onChange }: { value: FrameAlign; onChange: (value
               aria-pressed={selected}
               onClick={() => onChange(option.value)}
               className={`flex flex-1 items-center justify-center gap-1 rounded-md border px-1 py-1 text-[10px] ${
-                selected ? "border-brand bg-brand-soft text-brand-ink" : "border-line-strong text-ink-soft hover:border-stone-500"
+                selected ? "border-brand bg-brand-soft text-brand-ink" : "border-line-strong text-ink-soft hover:border-faint"
               }`}
             >
               <span
                 aria-hidden
-                className="flex h-4 w-4 rounded-sm bg-stone-200/70 p-0.5"
+                className="flex h-4 w-4 rounded-sm bg-subtle p-0.5 ring-1 ring-line"
                 style={{ alignItems: option.value === "start" ? "flex-start" : option.value === "end" ? "flex-end" : "center" }}
               >
-                <span className={`h-1 w-full rounded-[1px] ${selected ? "bg-emerald-400" : "bg-stone-400"}`} />
+                <span className={`h-1 w-full rounded-[1px] ${selected ? "bg-brand" : "bg-faint/60"}`} />
               </span>
               {option.label}
             </button>
@@ -181,7 +181,7 @@ function GridChooser({
           if (open) setOpen(false);
           else if (claimPopupTurn()) setOpen(true);
         }}
-        className="flex w-full items-center justify-between rounded-md border border-line-strong px-2 py-1.5 text-left text-xs text-ink-soft hover:border-stone-500"
+        className="flex w-full items-center justify-between rounded-md border border-line-strong px-2 py-1.5 text-left text-xs text-ink-soft hover:border-faint"
       >
         <span className="flex items-center gap-2">
           <GridPreview cols={grid.cols} rows={grid.rows} />
@@ -215,10 +215,10 @@ function GridChooser({
                   }}
                   className={`aspect-square rounded-sm border transition-colors disabled:cursor-not-allowed disabled:opacity-25 ${
                     selected
-                      ? "border-emerald-800 bg-emerald-600"
+                      ? "border-brand bg-brand"
                       : included
-                        ? "border-emerald-500 bg-emerald-400"
-                        : "border-line-strong bg-stone-100 hover:border-stone-500"
+                        ? "border-brand/70 bg-brand/50"
+                        : "border-line-strong bg-subtle hover:border-faint"
                   }`}
                 />
               );
@@ -233,11 +233,11 @@ function GridChooser({
 /** A quiet thumbnail in the trigger, so the size control reads before it opens. */
 function GridPreview({ cols, rows }: { cols: 1 | 2; rows: number }) {
   return (
-    <span aria-hidden className="grid h-5 w-5 grid-cols-2 gap-px rounded-sm bg-stone-200 p-px">
+    <span aria-hidden className="grid h-5 w-5 grid-cols-2 gap-px rounded-sm bg-subtle p-px ring-1 ring-line">
       {Array.from({ length: 6 }, (_, index) => {
         const row = Math.floor(index / 2) + 1;
         const col = (index % 2) + 1;
-        return <span key={index} className={`rounded-[1px] ${row <= rows && col <= cols ? "bg-emerald-500" : "bg-surface"}`} />;
+        return <span key={index} className={`rounded-[1px] ${row <= rows && col <= cols ? "bg-brand" : "bg-surface"}`} />;
       })}
     </span>
   );
@@ -366,8 +366,8 @@ function StructureEditor({
                 }}
                 className={`min-h-10 rounded border text-[10px] transition-colors ${
                   selectedSet.has(box.id)
-                    ? "border-brand bg-emerald-100 ring-1 ring-emerald-400"
-                    : "border-line-strong bg-surface text-muted hover:border-stone-500"
+                    ? "border-brand bg-brand-soft ring-1 ring-brand"
+                    : "border-line-strong bg-surface text-muted hover:border-faint"
                 }`}
               >
                 {box.fields.length ? `${box.fields.length} prop` : "Ô trống"}
@@ -401,7 +401,7 @@ function StructureEditor({
                   // Keep the merged root selected so its only reversal action, Tách, stays below the grid.
                   setSelected(rootId ? [rootId] : []);
                 }}
-                className="rounded bg-brand px-2 py-1 text-on-brand hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-stone-300"
+                className="rounded bg-brand px-2 py-1 text-on-brand hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Gộp {selected.length} ô
               </button>

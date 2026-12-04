@@ -297,20 +297,34 @@ async function refreshGalleryNotionSnapshot({
   }
 }
 
+/** Whether a gallery keeps its data in Hallery's own tables — then Notion is never asked. */
+async function isNativeGallery(galleryId: string): Promise<boolean> {
+  const gallery = await db.gallery.findUnique({ where: { id: galleryId }, select: { source: true } });
+  return gallery?.source === "native";
+}
+
 async function fetchAndStoreGalleryNotionSnapshot({
   galleryId,
   dataSourceId,
   accessToken,
+  maxPages = MAX_PAGES,
 }: {
   galleryId: string;
   dataSourceId: string;
   accessToken: string;
+  maxPages?: number;
 }): Promise<GalleryNotionSnapshot> {
+  // Only reached without a usable stored copy. A native gallery's copy is rebuilt from its
+  // own rows, which are the data — there is no Notion database to crawl.
+  if (await isNativeGallery(galleryId)) {
+    const { rebuildNativeSnapshot } = await import("@/lib/native-store");
+    return rebuildNativeSnapshot(galleryId);
+  }
   const notion = getNotionClient(accessToken);
   try {
     const [dataSourceRes, queryRes] = await Promise.all([
       notion.dataSources.retrieve({ data_source_id: dataSourceId }),
-      queryAllPages(notion, dataSourceId),
+      queryAllPages(notion, dataSourceId, undefined, maxPages),
     ]);
     const snapshot = buildSnapshot(dataSourceRes, queryRes, null);
     const now = Date.now();
@@ -371,6 +385,7 @@ async function queryAllPages(
   notion: ReturnType<typeof getNotionClient>,
   dataSourceId: string,
   options?: Pick<QueryDataSourceParameters, "filter">,
+  maxPages: number = MAX_PAGES,
 ): Promise<QueryDataSourceResponse> {
   let response = await notion.dataSources.query({
     data_source_id: dataSourceId,
@@ -380,7 +395,7 @@ async function queryAllPages(
   const results = [...response.results];
   let pages = 1;
 
-  while (response.has_more && response.next_cursor && pages < MAX_PAGES) {
+  while (response.has_more && response.next_cursor && pages < maxPages) {
     // The walk is serial, so this is the one throttle that matters: without it a fast link
     // fires cursors back to back and trips Notion's rate limit.
     await wait(MIN_REQUEST_GAP_MS);
@@ -413,6 +428,8 @@ export async function syncGalleryNotionSnapshot({
 }): Promise<GallerySyncResult> {
   const pending = deltaSyncsInFlight.get(galleryId);
   if (pending) return pending;
+  // Nothing to reconcile with: a native gallery's stored copy is rewritten by every write.
+  if (await isNativeGallery(galleryId)) return { changed: false, reconciled: false };
 
   const sync = syncGalleryNotionSnapshotOnce({ galleryId, dataSourceId, accessToken });
   deltaSyncsInFlight.set(galleryId, sync);
@@ -566,8 +583,8 @@ async function recordSyncError(galleryId: string, error: unknown) {
  * Applies Hallery's own successful page write to an existing snapshot. This preserves
  * read-your-own-write without replacing schema or unrelated pages with a new full crawl.
  */
-export async function patchGalleryNotionSnapshot(galleryId: string, page: PageObjectResponse): Promise<void> {
-  await rewriteSnapshot(galleryId, (snapshot) => {
+export async function patchGalleryNotionSnapshot(galleryId: string, page: PageObjectResponse): Promise<boolean> {
+  const { written } = await rewriteSnapshot(galleryId, (snapshot) => {
     const index = snapshot.queryRes.results.findIndex((result) => result.id === page.id);
     if (editedAt(index >= 0 ? snapshot.queryRes.results[index] : undefined) > Date.parse(page.last_edited_time)) {
       return null;
@@ -577,5 +594,63 @@ export async function patchGalleryNotionSnapshot(galleryId: string, page: PageOb
     else results.push(page);
     return { results };
   });
+  return written;
+}
+
+/** Takes a deleted record out of the stored copy. False when it could not be rewritten. */
+export async function removeFromGalleryNotionSnapshot(galleryId: string, pageId: string): Promise<boolean> {
+  const { written } = await rewriteSnapshot(galleryId, (snapshot) => {
+    const results = snapshot.queryRes.results.filter((result) => result.id !== pageId);
+    return results.length === snapshot.queryRes.results.length ? null : { results };
+  });
+  return written;
+}
+
+/**
+ * The far-off moment a native gallery's copy is fresh until. That copy caches nothing
+ * remote — every write rewrites it — so the freshness checks above must never send it off
+ * to Notion.
+ */
+const NATIVE_FOREVER = new Date("9999-12-31T00:00:00.000Z");
+
+/** Stores a native gallery's copy, built from its own rows, where a Notion snapshot would go. */
+export async function storeNativeSnapshot(
+  galleryId: string,
+  dataSourceRes: GetDataSourceResponse,
+  queryRes: QueryDataSourceResponse,
+): Promise<GalleryNotionSnapshot> {
+  const snapshot = buildSnapshot(dataSourceRes, queryRes, null);
+  const [dataSourceJsonBr, queryJsonBr] = await Promise.all([packJson(dataSourceRes), packJson(queryRes)]);
+  const now = new Date();
+  const data = {
+    dataSourceJsonBr,
+    queryJsonBr,
+    expiresAt: NATIVE_FOREVER,
+    freshUntil: NATIVE_FOREVER,
+    staleUntil: NATIVE_FOREVER,
+    lastDeltaSyncAt: now,
+    lastFullReconcileAt: now,
+    lastSyncError: null,
+  };
+  const stored = await db.galleryNotionCache.upsert({
+    select: { updatedAt: true },
+    where: { galleryId },
+    create: { galleryId, dataSourceJson: "", queryJson: "", ...data },
+    update: data,
+  });
+  rememberParsed(galleryId, stored.updatedAt.getTime(), snapshot);
+  return snapshot;
+}
+
+/**
+ * A complete crawl of a Notion gallery, well past the usual row ceiling — what converting
+ * it to a native gallery copies. `has_more` still set means even this one cut it short.
+ */
+export function crawlWholeGallery(options: {
+  galleryId: string;
+  dataSourceId: string;
+  accessToken: string;
+}): Promise<GalleryNotionSnapshot> {
+  return fetchAndStoreGalleryNotionSnapshot({ ...options, maxPages: 400 });
 }
 

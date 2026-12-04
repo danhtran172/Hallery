@@ -34,7 +34,9 @@ import { AccountButton } from "@/components/auth/account-button";
 import type { Account } from "@/lib/auth/account-types";
 import { openSearch } from "@/components/command-palette";
 import { toast } from "@/components/toaster";
+import { confirmDialog } from "@/components/confirm-dialog";
 import { useDismiss } from "@/lib/use-dismiss";
+import { SourceTag } from "@/components/source-tag";
 
 /** How long a drag must rest on a gallery before the drop means "put it inside". */
 const NEST_HOLD_MS = 1500;
@@ -73,7 +75,7 @@ const collapseStore = {
   },
 };
 
-export type TrashedGallery = { id: string; name: string };
+export type TrashedGallery = { id: string; name: string; source: string };
 export type SidebarWorkspace = { id: string; name: string };
 
 /** Shows a failed action's sentence; successes speak for themselves by changing the list. */
@@ -106,6 +108,17 @@ export function GallerySidebar({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [nestTarget, setNestTarget] = useState<string | null>(null);
   const holdRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // The drawer leaves the way it came — to the left — before it is taken off the page.
+  const [mobileClosing, setMobileClosing] = useState(false);
+  const closeMobile = () => {
+    if (mobileClosing) return;
+    setMobileClosing(true);
+    window.setTimeout(() => {
+      setMobileOpen(false);
+      setMobileClosing(false);
+    }, 150);
+  };
 
   const toggleCollapsed = () => collapseStore.set(!collapsed);
 
@@ -167,7 +180,7 @@ export function GallerySidebar({
       >
         <Icon name="search" className="size-4" />
         <span className="flex-1 text-left">Tìm kiếm</span>
-        <kbd className="kbd">Ctrl K</kbd>
+        <kbd className="kbd [@media(hover:none)]:hidden">Ctrl K</kbd>
       </button>
 
       <nav className="flex flex-col gap-0.5">
@@ -202,11 +215,9 @@ export function GallerySidebar({
       </DndContext>
 
       <div className="flex flex-col gap-0.5 border-t border-line pt-2">
-        <TrashSection trashed={trashed} />
-        <Link href="/connect" className="btn btn-ghost btn-sm w-full justify-start">
-          <Icon name="plug" />
-          Kết nối Notion
-        </Link>
+        {/* An empty trash is not worth a row on every page; it appears with its first gallery.
+            Connecting a workspace lives on the home page, beside the workspaces themselves. */}
+        {trashed.length > 0 && <TrashSection trashed={trashed} />}
         <AppearanceControl />
         <AccountButton account={account} />
       </div>
@@ -236,16 +247,21 @@ export function GallerySidebar({
       </div>
       {mobileOpen && (
         <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="Danh sách gallery">
-          <div className="absolute inset-0 animate-fade-in bg-scrim" onClick={() => setMobileOpen(false)} />
+          <div
+            className={`absolute inset-0 bg-scrim ${mobileClosing ? "animate-fade-out" : "animate-fade-in"}`}
+            onClick={closeMobile}
+          />
           <aside
-            className="absolute inset-y-2 left-2 flex w-72 max-w-[85vw] animate-rise-in flex-col gap-2 rounded-3xl bg-canvas p-3 shadow-pop"
+            className={`absolute inset-y-2 left-2 flex w-72 max-w-[85vw] flex-col gap-2 rounded-3xl bg-canvas p-3 shadow-pop ${
+              mobileClosing ? "animate-slide-out-left" : "animate-slide-in-left"
+            }`}
             // Following any link inside means the reader is done with the drawer.
             onClick={(event) => {
-              if ((event.target as HTMLElement).closest("a")) setMobileOpen(false);
+              if ((event.target as HTMLElement).closest("a")) closeMobile();
             }}
           >
             {content(
-              <button type="button" onClick={() => setMobileOpen(false)} aria-label="Đóng" className="btn btn-ghost btn-sm btn-icon">
+              <button type="button" onClick={closeMobile} aria-label="Đóng" className="btn btn-ghost btn-sm btn-icon">
                 <Icon name="x" />
               </button>,
             )}
@@ -259,7 +275,7 @@ export function GallerySidebar({
     return (
       <>
         {mobile}
-        <aside className="sticky top-2 hidden h-[calc(100dvh-1rem)] w-64 shrink-0 flex-col gap-2 px-3 py-1 md:flex">
+        <aside className="sticky top-2 hidden h-[calc(100dvh-1rem)] w-64 shrink-0 animate-fade-in flex-col gap-2 px-3 py-1 md:flex">
           {content(
             <button
               type="button"
@@ -279,7 +295,7 @@ export function GallerySidebar({
   return (
     <>
       {mobile}
-      <aside className="sticky top-2 hidden h-[calc(100dvh-1rem)] w-16 shrink-0 flex-col items-center gap-1.5 py-1 md:flex">
+      <aside className="sticky top-2 hidden h-[calc(100dvh-1rem)] w-16 shrink-0 animate-fade-in flex-col items-center gap-1.5 py-1 md:flex">
         <Link href="/" aria-label="Hallery — trang chủ" className="flex size-9 items-center justify-center text-ink">
           <LogoMark className="size-6" />
         </Link>
@@ -438,11 +454,17 @@ function SidebarNode({
     });
   }
 
+  // No question first: the trash is the safety net, and the toast is the way straight back.
   function trash() {
-    if (!window.confirm(`Bỏ “${node.name}” vào thùng rác? Có thể khôi phục lại; Notion không bị đụng tới.`)) return;
     startTransition(async () => {
       if (!report(await trashGallery(node.id))) return;
-      toast(`Đã bỏ “${node.name}” vào thùng rác.`);
+      toast(`Đã bỏ “${node.name}” vào thùng rác.`, "info", {
+        label: "Hoàn tác",
+        run: () =>
+          void restoreGallery(node.id).then((result) => {
+            if (report(result)) router.refresh();
+          }),
+      });
       // Staying on a gallery that just left the list reads as if nothing happened.
       if (active) router.push("/");
     });
@@ -496,6 +518,7 @@ function SidebarNode({
           >
             <GalleryGlyph name={node.name} icon={node.icon} />
             <span className="min-w-0 flex-1 truncate">{node.name}</span>
+            {node.source && <SourceTag source={node.source} />}
             {node.autoAdded && (
               <span title="Tự thêm qua relation" className="shrink-0 text-faint">
                 <Icon name="link" className="size-3" />
@@ -591,7 +614,7 @@ function TrashSection({ trashed }: { trashed: TrashedGallery[] }) {
     });
 
   return (
-    <div>
+    <div className="animate-fade-in">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
@@ -603,7 +626,7 @@ function TrashSection({ trashed }: { trashed: TrashedGallery[] }) {
         {trashed.length > 0 && <span className="ml-auto text-xs text-faint tabular-nums">{trashed.length}</span>}
       </button>
       {open && (
-        <div className="mx-1 mt-1 mb-2 flex max-h-56 flex-col gap-0.5 overflow-y-auto rounded-2xl bg-surface/60 p-1.5 ring-1 ring-line">
+        <div className="mx-1 mt-1 mb-2 flex max-h-56 animate-swap-in flex-col gap-0.5 overflow-y-auto rounded-2xl bg-surface/60 p-1.5 ring-1 ring-line">
           {trashed.length === 0 && <p className="px-2 py-2 text-xs text-faint">Thùng rác trống.</p>}
           {trashed.map((gallery) => (
             <div key={gallery.id} className="group flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted hover:bg-surface">
@@ -621,14 +644,17 @@ function TrashSection({ trashed }: { trashed: TrashedGallery[] }) {
               <button
                 type="button"
                 disabled={pending}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      `Xoá hẳn “${gallery.name}” khỏi Hallery? Cấu hình hiển thị, bố cục và view của nó sẽ mất vĩnh viễn. Database trong Notion không bị đụng tới.`,
-                    )
-                  ) {
-                    run(() => deleteGalleryForever(gallery.id), `Đã xoá hẳn “${gallery.name}” khỏi Hallery.`);
-                  }
+                onClick={async () => {
+                  const sure = await confirmDialog({
+                    title: `Xoá hẳn “${gallery.name}”?`,
+                    body:
+                      gallery.source === "native"
+                        ? "Gallery này lưu trên Hallery — toàn bộ item, ảnh và tệp của nó sẽ mất vĩnh viễn, không còn bản nào khác."
+                        : "Cấu hình hiển thị, bố cục và view của nó sẽ mất vĩnh viễn. Database trong Notion không bị đụng tới.",
+                    confirm: "Xoá hẳn",
+                    danger: true,
+                  });
+                  if (sure) run(() => deleteGalleryForever(gallery.id), `Đã xoá hẳn “${gallery.name}” khỏi Hallery.`);
                 }}
                 title="Xoá hẳn khỏi Hallery"
                 aria-label={`Xoá hẳn ${gallery.name}`}
@@ -642,14 +668,16 @@ function TrashSection({ trashed }: { trashed: TrashedGallery[] }) {
             <button
               type="button"
               disabled={pending}
-              onClick={() => {
-                if (
-                  window.confirm(
-                    `Xoá hẳn ${trashed.length} gallery trong thùng rác khỏi Hallery? Không hoàn tác được. Notion không bị đụng tới.`,
-                  )
-                ) {
-                  run(emptyTrash, "Đã dọn sạch thùng rác.");
-                }
+              onClick={async () => {
+                const sure = await confirmDialog({
+                  title: `Xoá hẳn ${trashed.length} gallery trong thùng rác?`,
+                  body: trashed.some((gallery) => gallery.source === "native")
+                    ? "Không hoàn tác được. Trong đó có gallery lưu trên Hallery — item, ảnh và tệp của chúng mất vĩnh viễn."
+                    : "Không hoàn tác được. Notion không bị đụng tới.",
+                  confirm: "Dọn sạch",
+                  danger: true,
+                });
+                if (sure) run(emptyTrash, "Đã dọn sạch thùng rác.");
               }}
               className="mt-1 rounded-lg px-2 py-1.5 text-left text-xs text-danger hover:bg-danger-soft"
             >
@@ -657,7 +685,7 @@ function TrashSection({ trashed }: { trashed: TrashedGallery[] }) {
             </button>
           )}
           <p className="px-2 pt-1 pb-0.5 text-[10px] leading-snug text-faint">
-            Chỉ Hallery ngừng quản lý — database trong Notion không hề bị đụng tới.
+            Gallery Notion: chỉ Hallery ngừng quản lý, database trong Notion không bị đụng tới. Gallery lưu trên Hallery: xoá hẳn là mất dữ liệu.
           </p>
         </div>
       )}

@@ -59,10 +59,11 @@ export default async function DisplaySettingsPage({
   const managedIndex = selected ? managed.findIndex((p) => p.id === selected.id) : -1;
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-5 py-8 sm:px-8 sm:py-10">
+    <div className="mx-auto w-full max-w-5xl animate-page-in px-5 py-8 sm:px-8 sm:py-10">
       <SettingsHeader
         galleryId={galleryId}
         galleryName={gallery.name}
+        native={gallery.source === "native"}
         viewId={view.id}
         viewType={viewType}
         back={backQuery}
@@ -141,7 +142,7 @@ function PropertyEditor({
       <div className="mb-5 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="display truncate text-xl text-ink">{display.nameOverride?.trim() || property.notionPropertyName}</h2>
-          <span className="font-mono text-xs text-faint">
+          <span className="text-xs text-faint">
             {display.nameOverride?.trim() ? `${property.notionPropertyName} · ` : ""}
             {describePropertyType(property.notionPropertyType, property.resolvedType)}
           </span>

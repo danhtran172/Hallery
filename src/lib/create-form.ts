@@ -22,6 +22,8 @@ export const FORM_FIELD_TYPES = new Set([
   "select",
   "multi_select",
   "status",
+  "color",
+  "category",
 ]);
 
 /** Notion gives every database's title property the id "title". */
@@ -66,6 +68,8 @@ export const DEFAULT_MODE_LABELS: Record<DefaultMode, string> = {
 export function defaultModesFor(propertyType: string): DefaultMode[] {
   if (propertyType === "date") return ["none", "today", "static", "last"];
   if (propertyType === "title") return ["none", "static"];
+  // A category is picked by its record, which a typed default cannot name.
+  if (propertyType === "category") return ["none", "last"];
   return ["none", "static", "last"];
 }
 

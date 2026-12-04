@@ -3,6 +3,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { getBlob, listBlobs, putBlob, removeBlobs } from "@/lib/blob-store";
 import { db } from "@/lib/db";
+import { nativeFileKey, readNativeFile } from "@/lib/native-files";
 
 /**
  * Hallery's own copies of cover images, kept in Supabase Storage (see `blob-store.ts`).
@@ -220,6 +221,9 @@ function hostIsCoolingDown(host: string): boolean {
 }
 
 async function downloadCoverImage(sourceUrl: string): Promise<DownloadedImage | null> {
+  // A native gallery's own picture: read from its bucket, not fetched over the network.
+  const nativeKey = nativeFileKey(sourceUrl);
+  if (nativeKey) return readNativeFile(nativeKey).catch(() => null);
   try {
     const parsed = new URL(sourceUrl);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;

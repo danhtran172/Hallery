@@ -54,7 +54,7 @@ export function NotionProblemState({
 }) {
   const copy = NOTION_PROBLEM_COPY[problem];
   return (
-    <div className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center gap-5 px-6 py-20">
+    <div className="mx-auto flex w-full max-w-xl flex-1 animate-page-in flex-col justify-center gap-5 px-6 py-20">
       <span className="flex size-12 items-center justify-center rounded-2xl bg-warn-soft text-warn">
         <Icon name="alert" className="size-5" />
       </span>

@@ -5,7 +5,9 @@ import { isFullPage, type CreatePageParameters } from "@notionhq/client";
 import { db } from "@/lib/db";
 import { currentOwnerId, galleryOf } from "@/lib/auth/access";
 import { patchGalleryNotionSnapshot } from "@/lib/gallery-notion-cache";
-import { getNotionClient } from "@/lib/notion";
+import { workspaceClient } from "@/lib/gallery-client";
+import { toGalleryImage } from "@/lib/gallery-image";
+import { NativeWriteError } from "@/lib/native-values";
 import { buildPropertyUpdate } from "@/lib/notion-write";
 import { TITLE_FIELD_ID, parseCardLayout } from "@/lib/card-layout";
 import { CONTENT_IMAGE, PAGE_COVER, PROPERTY_PREFIX, parseGalleryConfig } from "@/lib/notion-cover";
@@ -18,7 +20,6 @@ import {
   imageBlock,
   propertyPayload,
   readPickedImage,
-  toNotionImage,
   type NotionImage,
 } from "@/lib/cover-write";
 
@@ -82,7 +83,7 @@ export async function createItem(
     if (entered.length) lastValues[field.id] = entered.join(", ");
   }
 
-  const notion = getNotionClient(gallery.workspace.accessToken);
+  const notion = workspaceClient(gallery.workspace);
 
   // The image is uploaded before the page exists, so its id can be attached in the same
   // create call rather than costing a second write. A pasted link needs no upload at all.
@@ -91,7 +92,7 @@ export async function createItem(
   let image: NotionImage | null = null;
   if (picked) {
     try {
-      image = await toNotionImage(notion, picked);
+      image = await toGalleryImage(notion, picked, gallery.source === "native" ? galleryId : null);
       if (target.startsWith(PROPERTY_PREFIX)) {
         const name = target.slice(PROPERTY_PREFIX.length);
         properties[name] = propertyPayload(propertyTypes.get(name) ?? "files", image);
@@ -113,6 +114,7 @@ export async function createItem(
       ...(image && target === CONTENT_IMAGE ? { children: [imageBlock(image)] } : {}),
     });
   } catch (error) {
+    if (error instanceof NativeWriteError) return { error: `${error.message} Item chưa được tạo.` };
     const problem = classifyNotionError(error);
     return {
       error:

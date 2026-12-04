@@ -11,6 +11,7 @@ import { getDataSourceEmoji } from "@/lib/notion-schema";
 import { Icon } from "@/components/icons";
 import { RetryButton } from "@/components/retry-button";
 import { CreateDatabaseButton } from "@/components/create-database-button";
+import { hasNotion } from "@/lib/workspace-kind";
 
 export const metadata: Metadata = { title: "Chọn database" };
 
@@ -22,6 +23,38 @@ export default async function PickDatabasePage({ params, searchParams }: PagePro
   const ownerId = await currentOwnerId();
   const workspace = await db.workspace.findFirst({ where: { id: workspaceId, ownerId } });
   if (!workspace) notFound();
+
+  // Started without Notion: there is nothing to pick from, and no token to ask Notion with.
+  // The page says so and offers the two things that can be done instead.
+  if (!hasNotion(workspace)) {
+    return (
+      <div className="mx-auto w-full max-w-3xl animate-page-in px-5 py-8 sm:px-10 sm:py-12">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1 rounded-full py-1 pr-2 text-[13px] text-muted transition-colors hover:text-ink"
+        >
+          <Icon name="arrow-left" className="size-4" />
+          Trang chủ
+        </Link>
+        <p className="eyebrow mt-6">{workspace.name}</p>
+        <h1 className="display mt-2 text-3xl text-ink sm:text-4xl">Thêm gallery</h1>
+        <p className="mt-3 max-w-xl text-sm leading-relaxed text-ink-soft">
+          Workspace này lưu dữ liệu ngay trên Hallery, chưa kết nối Notion. Tạo một gallery mới ở đây, hoặc kết nối Notion
+          để dùng các database sẵn có.
+        </p>
+        <div className="mt-8 flex flex-wrap gap-2">
+          <CreateDatabaseButton workspaceId={workspace.id} notion={false} className="btn btn-primary" label="Tạo gallery mới" />
+          <Link
+            href={`/connect?workspace=${workspace.id}&return=${encodeURIComponent(`/workspaces/${workspace.id}/pick`)}`}
+            className="btn btn-secondary"
+          >
+            <Icon name="plug" />
+            Kết nối Notion
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   const [alreadyAdded, result] = await Promise.all([
     db.gallery.findMany({
@@ -53,7 +86,7 @@ export default async function PickDatabasePage({ params, searchParams }: PagePro
           .sort((a, b) => Date.parse(b.editedAt) - Date.parse(a.editedAt));
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-5 py-8 sm:px-10 sm:py-12">
+    <div className="mx-auto w-full max-w-3xl animate-page-in px-5 py-8 sm:px-10 sm:py-12">
       <Link
         href="/"
         className="inline-flex items-center gap-1 rounded-full py-1 pr-2 text-[13px] text-muted transition-colors hover:text-ink"

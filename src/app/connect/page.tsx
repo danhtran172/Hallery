@@ -5,6 +5,7 @@ import { currentOwnerId } from "@/lib/auth/access";
 import { NOTION_CONNECTIONS_HELP_URL, NOTION_INTEGRATIONS_URL } from "@/lib/notion-url";
 import { ConnectForm } from "./connect-form";
 import { Icon } from "@/components/icons";
+import { hasNotion } from "@/lib/workspace-kind";
 
 export const metadata: Metadata = { title: "Kết nối Notion" };
 
@@ -54,12 +55,14 @@ export default async function ConnectPage({ searchParams }: PageProps<"/connect"
   const ownerId = await currentOwnerId();
   const reconnect =
     typeof workspaceParam === "string"
-      ? await db.workspace.findFirst({ where: { id: workspaceParam, ownerId }, select: { id: true, name: true } })
+      ? await db.workspace.findFirst({ where: { id: workspaceParam, ownerId }, select: { id: true, name: true, accessToken: true } })
       : null;
+  // A workspace started without Notion has no secret to renew: this is its first.
+  const firstToken = reconnect ? !hasNotion(reconnect) : false;
   const returnTo = typeof returnParam === "string" && returnParam.startsWith("/") ? returnParam : null;
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-5 py-8 sm:px-10 sm:py-12">
+    <div className="mx-auto w-full max-w-5xl animate-page-in px-5 py-8 sm:px-10 sm:py-12">
       <Link
         href={returnTo ?? "/"}
         className="inline-flex items-center gap-1 rounded-full py-1 pr-2 text-[13px] text-muted transition-colors hover:text-ink"
@@ -69,10 +72,12 @@ export default async function ConnectPage({ searchParams }: PageProps<"/connect"
       </Link>
       <p className="eyebrow mt-6">Kết nối Notion</p>
       <h1 className="display mt-2 text-3xl text-ink sm:text-4xl">
-        {reconnect ? `Kết nối lại “${reconnect.name}”` : "Kết nối Hallery với Notion"}
+        {firstToken ? `Kết nối Notion cho “${reconnect!.name}”` : reconnect ? `Kết nối lại “${reconnect.name}”` : "Kết nối Hallery với Notion"}
       </h1>
       <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-soft">
-        {reconnect
+        {firstToken
+          ? "Dán secret của integration. Các gallery lưu trên Hallery của workspace này được giữ nguyên; workspace sẽ mang tên workspace Notion."
+          : reconnect
           ? "Dán secret mới của integration. Gallery, view và mọi cấu hình hiển thị của workspace này được giữ nguyên."
           : "Hallery đọc dữ liệu qua một Internal Integration của chính bạn. Mất khoảng hai phút."}{" "}
         Hallery chỉ đọc dữ liệu và ghi <i>giá trị</i> — không tạo, sửa hay xoá property hay cấu trúc database nào trong

@@ -22,12 +22,18 @@ export const KIND_OPTIONS: Record<string, { value: string; label: string }[]> = 
     { value: "pill", label: "Pill có màu" },
     { value: "text", label: "Chữ thường" },
   ],
+  color: [
+    { value: "dot_label", label: "Chấm màu + tên" },
+    { value: "dot", label: "Chỉ chấm màu" },
+    { value: "chip", label: "Pill có màu" },
+  ],
 };
 KIND_OPTIONS.status = KIND_OPTIONS.select;
 KIND_OPTIONS.multi_select = KIND_OPTIONS.select;
+KIND_OPTIONS.category = KIND_OPTIONS.select;
 
 /** Types where a prefix or suffix reads as sensible rather than noise. */
-export const AFFIX_TYPES = new Set(["number", "select", "status", "multi_select", "rich_text"]);
+export const AFFIX_TYPES = new Set(["number", "select", "status", "multi_select", "rich_text", "category"]);
 
 /** Whether a prefix/suffix renders for this type and style — a number shows them only "with text". */
 export function allowsAffix(configType: string, kind: string | undefined): boolean {

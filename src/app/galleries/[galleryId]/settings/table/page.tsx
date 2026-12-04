@@ -53,10 +53,11 @@ export default async function TableSettingsPage({ params, searchParams }: PagePr
   }));
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-5 py-8 sm:px-8 sm:py-10">
+    <div className="mx-auto w-full max-w-6xl animate-page-in px-5 py-8 sm:px-8 sm:py-10">
       <SettingsHeader
         galleryId={galleryId}
         galleryName={gallery.name}
+        native={gallery.source === "native"}
         viewId={view.id}
         viewType={viewType}
         back={backQuery}

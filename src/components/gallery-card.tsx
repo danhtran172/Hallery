@@ -2,8 +2,9 @@ import Link from "next/link";
 import type { PageObjectResponse } from "@notionhq/client";
 import { CardCover } from "@/components/card-cover";
 import { CardGrid, type GridProperty } from "@/components/card-grid";
+import { CardHoverPreview } from "@/components/card-hover-preview";
 import { CardPendingOverlay } from "@/components/link-pending";
-import { CARD_WIDTH_FACTOR, type CardKind, type ResolvedCardLayout } from "@/lib/card-layout";
+import type { CardKind, ResolvedCardLayout } from "@/lib/card-layout";
 import { propertyById } from "@/lib/page-properties";
 import type { RenderContext } from "@/lib/property-render";
 
@@ -37,6 +38,7 @@ export function GalleryCard({
   galleryId,
   viewId,
   context,
+  preview,
 }: {
   page: PageObjectResponse;
   title: string;
@@ -49,6 +51,8 @@ export function GalleryCard({
   galleryId: string;
   viewId: string;
   context: RenderContext;
+  /** What the hover preview shows; absent when the view has it switched off. */
+  preview?: React.ReactNode;
 }) {
   const valueOf = (propertyId: string) => propertyById(page, propertyId);
   const region = (id: string) =>
@@ -100,13 +104,14 @@ export function GalleryCard({
   return (
     <div
       className="group g-card"
-      // Fixed per kind rather than stretching, so a gallery of mixed layouts still lines up —
-      // but never wider than the row, which a 1.2× card would be on a one-column phone.
-      style={{ width: `min(100%, calc(var(--card-base) * ${CARD_WIDTH_FACTOR[kind]}))` }}
+      // Sized by the grid it sits in (`.gallery-grid`, from the picture's shape); `kind`
+      // only tells the hover preview which way the card faces.
+      data-kind={kind}
     >
       <Link href={href} prefetch={false} scroll={false} aria-label={title} className="g-card-link">
         <CardPendingOverlay />
       </Link>
+      {preview && <CardHoverPreview>{preview}</CardHoverPreview>}
 
       {layout.sideBySide ? (
         <>

@@ -186,13 +186,19 @@ export function GalleryToolbar({
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Escape" && draft) setDraft("");
+            // Escape clears a search first; pressed on an empty box it hands the keyboard back.
+            if (event.key !== "Escape") return;
+            if (draft) setDraft("");
+            else event.currentTarget.blur();
           }}
           placeholder="Tìm trong gallery"
           aria-label="Tìm trong gallery"
           className="h-8 w-full rounded-full bg-subtle pr-8 pl-9 text-[13px] text-ink ring-1 ring-line outline-none ring-inset transition-shadow placeholder:text-faint focus:bg-surface focus:ring-2 focus:ring-brand/40"
         />
-        {!draft && <kbd className="kbd pointer-events-none absolute top-1/2 right-2 -translate-y-1/2">/</kbd>}
+        {/* A key hint is noise where there is no keyboard. */}
+        {!draft && (
+          <kbd className="kbd pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 [@media(hover:none)]:hidden">/</kbd>
+        )}
       </div>
 
       <div className="relative">
@@ -381,8 +387,6 @@ function FilterEditor({
   nameOf: (propertyId: string) => string;
   onChange: (filters: Filter[]) => void;
 }) {
-  const first = properties[0];
-
   return (
     <div className="flex flex-col gap-2">
       <PanelTitle
@@ -485,20 +489,29 @@ function FilterEditor({
         <p className="px-1 text-[11px] text-warn">Điều kiện chưa có giá trị thì chưa được áp dụng.</p>
       )}
 
-      {first && (
-        <button
-          type="button"
-          onClick={() =>
+      {/* Picking the property is the adding: one step, as with a sort level, instead of a
+          button that added the first property for the reader to change afterwards. */}
+      {properties.length > 0 && (
+        <select
+          value=""
+          onChange={(event) => {
+            const property = properties.find((p) => p.notionPropertyId === event.target.value);
+            if (!property) return;
             onChange([
               ...filters,
-              { propertyId: first.notionPropertyId, operator: operatorsFor(first.configType)[0], value: "" },
-            ])
-          }
-          className="btn btn-ghost btn-sm self-start text-brand-ink"
+              { propertyId: property.notionPropertyId, operator: operatorsFor(property.configType)[0], value: "" },
+            ]);
+          }}
+          aria-label="Thêm điều kiện lọc theo property"
+          className="input input-sm mt-0.5 w-auto self-start text-brand-ink"
         >
-          <Icon name="plus" />
-          Thêm điều kiện
-        </button>
+          <option value="">+ Thêm điều kiện theo…</option>
+          {properties.map((property) => (
+            <option key={property.notionPropertyId} value={property.notionPropertyId}>
+              {property.name}
+            </option>
+          ))}
+        </select>
       )}
     </div>
   );
@@ -550,7 +563,7 @@ function SortEditor({
       >
         Mức trên quyết định trước — kéo để đổi thứ tự
       </PanelTitle>
-      {sorts.length === 0 && <p className="px-1 text-[13px] text-faint">Đang theo thứ tự của Notion.</p>}
+      {sorts.length === 0 && <p className="px-1 text-[13px] text-faint">Đang theo thứ tự mặc định.</p>}
 
       <DndContext id="sort-levels" sensors={sensors} onDragEnd={handleDragEnd}>
         {sorts.map((sort, index) => (

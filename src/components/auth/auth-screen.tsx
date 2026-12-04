@@ -222,7 +222,7 @@ export function AuthScreen({
 
   return (
     <main className="flex min-h-dvh flex-1 items-center justify-center px-4 py-8">
-      <div className="w-full max-w-[25rem]">
+      <div className="w-full max-w-[25rem] animate-page-in">
         <div className="mb-5 flex items-center justify-center gap-2.5 text-ink">
           <LogoMark className="size-8" />
           <span className="display text-xl">Hallery</span>
@@ -246,10 +246,14 @@ export function AuthScreen({
             </button>
           )}
 
-          <h1 id="auth-title" className="display text-2xl text-ink">
-            {copy.title}
-          </h1>
-          <p className="mt-1.5 text-sm text-muted">{copy.description}</p>
+          {/* Keyed by the step: moving between sign-in, sign-up and the code steps swaps the
+              heading in, so the change of step is seen rather than only read. */}
+          <div key={mode} className="animate-swap-in">
+            <h1 id="auth-title" className="display text-2xl text-ink">
+              {copy.title}
+            </h1>
+            <p className="mt-1.5 text-sm text-muted">{copy.description}</p>
+          </div>
 
           {showTabs && (
             <div className="segmented mt-5 grid w-full grid-cols-2" role="group" aria-label="Đăng nhập hoặc tạo tài khoản">

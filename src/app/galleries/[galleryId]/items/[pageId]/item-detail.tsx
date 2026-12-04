@@ -1,18 +1,30 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect, useRef, useState, useTransition } from "react";
+import { useActionState, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "@/components/icons";
+import { useDetailActionsSlot } from "@/components/item-detail-modal";
 import { ImagePicker, type ImageSlot } from "@/components/image-picker";
 import { setUnsaved } from "@/lib/unsaved-guard";
 import { PropertyValue } from "@/components/property-value";
 import { getEditableValue } from "@/lib/notion-schema";
 import { formatDuration } from "@/lib/display-config";
 import type { FieldData } from "@/lib/item-fields";
-import type { CardEligibleProperty, ResolvedCardLayout, ResolvedGrid } from "@/lib/card-layout";
+import { ratioValue, type CardEligibleProperty, type ResolvedCardLayout, type ResolvedGrid } from "@/lib/card-layout";
 import { DATE_END_SUFFIX, FORM_FIELD_MANIFEST } from "@/lib/notion-write";
 import type { RenderContext } from "@/lib/property-render";
-import { saveItem, type SaveItemState } from "./actions";
+import { useRouter } from "next/navigation";
+import { toast } from "@/components/toaster";
+import { confirmDialog } from "@/components/confirm-dialog";
+import { deleteItem, saveItem, type SaveItemState } from "./actions";
+import { InlineFieldForm } from "./inline-field-form";
+import { ItemImageSets, type ImageSetData } from "@/components/item-image-sets";
+import { OptionPicker } from "@/components/option-picker";
+import { ColorPicker } from "@/components/color-picker";
+import { CategoryPicker } from "@/components/category-picker";
+import { colorToText, parseColorValue } from "@/lib/color-value";
+import { parseCategoryEntries } from "@/lib/category-ref";
 
 /** The detail carries no cover, so only its single frame is ever drawn. */
 type DetailLayout = ResolvedCardLayout<CardEligibleProperty>;
@@ -21,9 +33,49 @@ export type { FieldData };
 
 const labelOf = (field: FieldData) => field.displayConfig.nameOverride?.trim() || field.name;
 
+const canEditInline = (field: FieldData) => field.editable && !field.readonly;
+
+/** Which field is open for editing in place, and how to open or draw one. */
+type InlineEdit = {
+  activeId: string | null;
+  start: (field: FieldData) => void;
+  render: (field: FieldData) => ReactNode;
+};
+
+/**
+ * A double-click on a value opens it for editing, unless it landed on a link or button
+ * inside the value — a relation link or a Notion button keeps its own click.
+ */
+function inlineDoubleClick(start: () => void) {
+  return (event: React.MouseEvent) => {
+    if (event.target instanceof Element && event.target.closest("a, button")) return;
+    // The double-click also selected a word; it would stay highlighted behind the input.
+    window.getSelection()?.removeAllRanges();
+    start();
+  };
+}
+
+/** The hover pencil QuestLog puts beside a label: the same as a double-click, for touch too. */
+function InlineEditButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={`Sửa ${label}`}
+      title={`Sửa ${label} (hoặc nhấp đúp)`}
+      onClick={onClick}
+      className="inline-grid size-5 shrink-0 place-items-center rounded-md text-faint opacity-0 transition-[opacity,color] group-hover/inline:opacity-100 hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-brand pointer-coarse:opacity-70"
+    >
+      <Icon name="pencil" className="size-3.5" />
+    </button>
+  );
+}
+
 export function ItemDetail({
   galleryId,
   pageId,
+  title,
+  icon,
+  headingClassName = "",
   titleField,
   fields,
   layout,
@@ -31,11 +83,17 @@ export function ItemDetail({
   coverRatio,
   coverRound,
   notionUrl,
+  native = false,
   renderContext,
   image,
+  imageSets = [],
 }: {
   galleryId: string;
   pageId: string;
+  /** The heading as shown; a double-click on it edits `titleField`. */
+  title: string;
+  icon: ReactNode;
+  headingClassName?: string;
   /** The page title, editable alongside the rest. */
   titleField: FieldData | null;
   fields: FieldData[];
@@ -43,10 +101,15 @@ export function ItemDetail({
   coverUrl: string | null;
   coverRatio: string;
   coverRound: boolean;
-  notionUrl: string;
+  /** Null for a native record, which has no Notion page. */
+  notionUrl: string | null;
+  /** Kept in Hallery's own tables: saves say so, and the record can be deleted here. */
+  native?: boolean;
   renderContext: RenderContext;
   /** Where the picture is read from, when the edit form can change it. */
   image: ImageSlot | null;
+  /** The gallery's Hallery-only image properties, with this item's pictures. */
+  imageSets?: ImageSetData[];
 }) {
   const [editing, setEditing] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -55,6 +118,37 @@ export function ItemDetail({
   const action = saveItem.bind(null, galleryId, pageId);
   const [state, formAction, pending] = useActionState<SaveItemState, FormData>(action, { error: null });
   const [, startTransition] = useTransition();
+  const [deleting, setDeleting] = useState(false);
+  const router = useRouter();
+  // In the popup the actions sit in its top bar, sized to its close button.
+  const inPopup = useDetailActionsSlot();
+
+  /**
+   * Leaves the item first, then deletes it. Once it is gone its own address is a 404, and
+   * the server's answer to the delete re-renders whatever is on screen — deleting while
+   * still on the item left the reader on "Không tìm thấy" instead of back in the gallery.
+   * From the popup, leaving is going back: the gallery exactly as it was, filters and all.
+   */
+  async function remove() {
+    const sure = await confirmDialog({
+      title: `Xoá “${title}”?`,
+      body: "Item sẽ biến khỏi gallery. Không hoàn tác được từ Hallery.",
+      confirm: "Xoá item",
+      danger: true,
+    });
+    if (!sure) return;
+    setDeleting(true);
+    setUnsaved(false);
+    if (inPopup) router.back();
+    else router.push(`/galleries/${galleryId}`);
+    for (let tries = 0; tries < 80 && window.location.pathname.includes("/items/"); tries++) {
+      await new Promise((resolve) => window.setTimeout(resolve, 25));
+    }
+    const result = await deleteItem(galleryId, pageId).catch(() => ({ error: "Không xoá được item. Thử lại sau giây lát." }));
+    if (result.error) toast(`${result.error} “${title}” vẫn còn trong gallery.`, "error");
+    else toast(`Đã xoá “${title}”.`);
+    router.refresh();
+  }
 
   const wasPending = useRef(false);
   useEffect(() => {
@@ -65,13 +159,51 @@ export function ItemDetail({
     wasPending.current = pending;
   }, [pending, state.error]);
 
+  // A refused save is reported at the foot of the form, which may be far below the popup's
+  // top bar where "Lưu" was pressed: bring the reason into view.
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (state.error) errorRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [state]);
+
   // Closing the popup or stepping to another item while edits are pending asks first.
   useEffect(() => {
     setUnsaved(editing && dirty);
     return () => setUnsaved(false);
   }, [editing, dirty]);
 
+  // One field at a time edited in place; "title" stands for the heading.
+  const [inlineId, setInlineId] = useState<string | null>(null);
+  const [inlineSavedAt, setInlineSavedAt] = useState<number | null>(null);
+  const savedAt = Math.max(state.savedAt ?? 0, inlineSavedAt ?? 0);
+  const startInline = (id: string) => {
+    // A field still saving keeps its place; the next one opens once it lands.
+    if (editing || inlineId) return;
+    setInlineId(id);
+  };
+  const inlineForm = (children: ReactNode, multiline = false) => (
+    <InlineFieldForm
+      galleryId={galleryId}
+      pageId={pageId}
+      onClose={() => setInlineId(null)}
+      onSaved={() => {
+        setInlineId(null);
+        setInlineSavedAt(Date.now());
+      }}
+      multiline={multiline}
+    >
+      {children}
+    </InlineFieldForm>
+  );
+  const inline: InlineEdit = {
+    activeId: inlineId,
+    start: (field) => startInline(field.propertyId),
+    render: (field) =>
+      inlineForm(<EditField field={field} renderContext={renderContext} />, field.type === "rich_text"),
+  };
+
   const startEditing = () => {
+    setInlineId(null);
     setSession((value) => value + 1);
     setDirty(false);
     setEditing(true);
@@ -91,36 +223,99 @@ export function ItemDetail({
     startTransition(() => formAction(data));
   }
 
-  return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center gap-2">
-        {editing ? (
-          <>
-            <button type="submit" form={`item-edit-${pageId}`} disabled={pending} className="btn btn-primary">
-              <Icon name="check" />
-              {pending ? "Đang lưu…" : "Lưu thay đổi"}
-            </button>
-            <button type="button" onClick={cancel} disabled={pending} className="btn btn-secondary">
-              Huỷ
-            </button>
-          </>
-        ) : (
-          <button type="button" onClick={startEditing} className="btn btn-primary">
-            <Icon name="pencil" />
-            Sửa
+  const size = inPopup ? "btn-sm" : "";
+  const actions = (
+    <div className={inPopup ? "flex min-w-0 items-center gap-1" : "flex flex-wrap items-center gap-2"}>
+      {!editing && savedAt > 0 && !state.error && (
+        <span className={`${inPopup ? "mr-1 hidden sm:flex" : "order-last flex"} items-center gap-1 text-xs text-brand-ink`}>
+          <Icon name="check" className="size-3.5" />
+          {native ? "Đã lưu" : "Đã lưu vào Notion"}
+        </span>
+      )}
+      {editing ? (
+        <>
+          <button type="submit" form={`item-edit-${pageId}`} disabled={pending} className={`btn btn-primary ${size}`}>
+            <Icon name="check" />
+            {pending ? "Đang lưu…" : "Lưu thay đổi"}
           </button>
-        )}
-        <a href={notionUrl} target="_blank" rel="noreferrer" className="btn btn-ghost">
-          Mở trong Notion
+          <button type="button" onClick={cancel} disabled={pending} className={`btn btn-secondary ${size}`}>
+            Huỷ
+          </button>
+        </>
+      ) : (
+        <button
+          type="button"
+          onClick={startEditing}
+          // The popup presses this for the E key.
+          data-item-edit
+          title={inPopup ? "Sửa mọi field (E) — hoặc nhấp đúp một giá trị để sửa riêng nó" : "Sửa mọi field"}
+          className={`btn btn-primary ${size}`}
+        >
+          <Icon name="pencil" />
+          Sửa
+        </button>
+      )}
+      {native && !editing && (
+        <button
+          type="button"
+          onClick={remove}
+          disabled={deleting}
+          aria-label="Xoá item"
+          title="Xoá item"
+          className={`btn btn-ghost ${size} text-danger`}
+        >
+          <Icon name="trash" />
+          <span className={inPopup ? "hidden sm:inline" : undefined}>{deleting ? "Đang xoá…" : "Xoá"}</span>
+        </button>
+      )}
+      {notionUrl && (
+        <a
+          href={notionUrl}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="Mở trong Notion"
+          title="Mở trong Notion"
+          className={`btn btn-ghost ${size}`}
+        >
+          <span className={inPopup ? "hidden sm:inline" : undefined}>Mở trong Notion</span>
           <Icon name="external" />
         </a>
-        {!editing && state.savedAt && !state.error && (
-          <span className="flex items-center gap-1 text-xs text-brand-ink">
-            <Icon name="check" className="size-3.5" />
-            Đã lưu vào Notion
-          </span>
+      )}
+    </div>
+  );
+
+  const titleEditable = titleField && canEditInline(titleField) && !editing;
+  const heading =
+    titleField && inlineId === "title" ? (
+      <div className={headingClassName}>
+        {inlineForm(
+          <>
+            <input type="hidden" name={FORM_FIELD_MANIFEST} value={fieldNameOf(titleField)} />
+            <input
+              name={fieldNameOf(titleField)}
+              aria-label="Tiêu đề"
+              defaultValue={String(getEditableValue(titleField.value))}
+              className="input display h-12 text-2xl"
+            />
+            <RichTextWarning value={titleField.value} />
+          </>,
         )}
       </div>
+    ) : (
+      <div
+        className={`group/inline flex items-center gap-3 ${headingClassName}`}
+        onDoubleClick={titleEditable ? inlineDoubleClick(() => startInline("title")) : undefined}
+      >
+        {icon}
+        <h1 className="display min-w-0 text-3xl break-words text-ink">{title}</h1>
+        {titleEditable && <InlineEditButton label="tiêu đề" onClick={() => startInline("title")} />}
+      </div>
+    );
+
+  return (
+    <div className="flex flex-col gap-5">
+      {heading}
+      {inPopup ? inPopup.slot && createPortal(actions, inPopup.slot) : actions}
 
       {editing ? (
         <form
@@ -155,20 +350,25 @@ export function ItemDetail({
             editing
             image={image}
           />
+          <ItemImageSets galleryId={galleryId} pageId={pageId} sets={imageSets} editing />
           {state.error && (
-            <p role="alert" className="rounded-xl bg-danger-soft px-3.5 py-2.5 text-sm text-danger">
+            <p ref={errorRef} role="alert" className="animate-swap-in rounded-xl bg-danger-soft px-3.5 py-2.5 text-sm text-danger">
               {state.error}
             </p>
           )}
-          <div className="flex gap-2">
-            <button type="submit" disabled={pending} className="btn btn-primary">
-              <Icon name="check" />
-              {pending ? "Đang lưu…" : "Lưu thay đổi"}
-            </button>
-            <button type="button" onClick={cancel} disabled={pending} className="btn btn-secondary">
-              Huỷ
-            </button>
-          </div>
+          {/* The popup keeps Lưu / Huỷ in its top bar, always in view; a second pair at the
+              foot of the form was the same two buttons twice. A full page has no such bar. */}
+          {!inPopup && (
+            <div className="flex gap-2">
+              <button type="submit" disabled={pending} className="btn btn-primary">
+                <Icon name="check" />
+                {pending ? "Đang lưu…" : "Lưu thay đổi"}
+              </button>
+              <button type="button" onClick={cancel} disabled={pending} className="btn btn-secondary">
+                Huỷ
+              </button>
+            </div>
+          )}
         </form>
       ) : (
         <DetailLayoutRenderer
@@ -179,8 +379,10 @@ export function ItemDetail({
           coverRound={coverRound}
           renderContext={renderContext}
           editing={false}
+          inline={inline}
         />
       )}
+      {!editing && <ItemImageSets galleryId={galleryId} pageId={pageId} sets={imageSets} editing={false} />}
     </div>
   );
 }
@@ -200,6 +402,7 @@ export function DetailLayoutRenderer({
   renderContext,
   editing,
   image,
+  inline,
 }: {
   fields: FieldData[];
   layout: DetailLayout;
@@ -210,6 +413,8 @@ export function DetailLayoutRenderer({
   editing: boolean;
   /** Where a new picture goes; when editing, the cover becomes a picker for it. */
   image?: ImageSlot | null;
+  /** Lets a read-only detail edit one field in place on a double-click. */
+  inline?: InlineEdit;
 }) {
   const fieldsById = new Map(fields.map((field) => [field.propertyId, field]));
   const hasFields = Object.values(layout.regions).some((grid) =>
@@ -231,6 +436,9 @@ export function DetailLayoutRenderer({
     );
   }
 
+  // A picture above the text takes the full width — but a tall one would then run far past
+  // the screen, so its height is held to about two thirds of it and the width follows.
+  const coverWidth = layout.sideBySide ? `${layout.ratio[0]}%` : `min(100%, calc(68vh * ${ratioValue(coverRatio)}))`;
   const cover =
     layout.cover === "none" ? null : editing && image ? (
       <ImagePicker
@@ -238,8 +446,8 @@ export function DetailLayoutRenderer({
         ratio={coverRatio}
         round={coverRound}
         currentUrl={coverUrl}
-        className="max-w-full shrink-0 self-start"
-        style={{ width: layout.sideBySide ? `${layout.ratio[0]}%` : "100%" }}
+        className={`max-w-full shrink-0 self-start ${layout.sideBySide ? "" : "mx-auto sm:self-center"}`}
+        style={{ width: coverWidth }}
       />
     ) : (
       <div
@@ -247,10 +455,10 @@ export function DetailLayoutRenderer({
         // definite height overrides aspect-ratio, squashing the crop out of shape.
         className={`max-w-full shrink-0 self-start overflow-hidden bg-subtle bg-cover bg-center ${
           coverRound ? "rounded-full" : "rounded-3xl"
-        }`}
+        } ${layout.sideBySide ? "" : "mx-auto sm:self-center"}`}
         style={{
           aspectRatio: coverRatio,
-          width: layout.sideBySide ? `${layout.ratio[0]}%` : "100%",
+          width: coverWidth,
           ...(coverUrl ? { backgroundImage: `url(${JSON.stringify(coverUrl)})` } : {}),
         }}
       />
@@ -265,6 +473,7 @@ export function DetailLayoutRenderer({
           fieldsById={fieldsById}
           editing={editing}
           renderContext={renderContext}
+          inline={editing ? undefined : inline}
         />
       ))}
     </div>
@@ -292,11 +501,13 @@ function DetailGridView({
   fieldsById,
   editing,
   renderContext,
+  inline,
 }: {
   grid: ResolvedGrid<CardEligibleProperty>;
   fieldsById: Map<string, FieldData>;
   editing: boolean;
   renderContext: RenderContext;
+  inline?: InlineEdit;
 }) {
   return (
     <div
@@ -327,23 +538,36 @@ function DetailGridView({
               <div className="h-full min-h-20 rounded-2xl border border-dashed border-line" />
             ) : (
               <div className="overflow-hidden rounded-2xl bg-surface ring-1 ring-line">
-                {boxFields.map((field, index) => (
-                  <div key={field.propertyId} className={index ? "border-t border-line" : ""}>
-                    {editing ? (
-                      <div className="p-4">
-                        {field.prefilled && <PrefilledMark />}
-                        <EditField field={field} renderContext={renderContext} />
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 gap-1 px-4 py-3 sm:grid-cols-3 sm:gap-3">
-                        <div className="min-w-0 text-[13px] break-words text-muted">{labelOf(field)}</div>
-                        <div className="min-w-0 text-sm break-words text-ink sm:col-span-2">
-                          <PropertyValue value={field.value} displayConfig={field.displayConfig} context={renderContext} />
+                {boxFields.map((field, index) => {
+                  const inlineEditable = inline && canEditInline(field);
+                  return (
+                    <div key={field.propertyId} className={index ? "border-t border-line" : ""}>
+                      {editing ? (
+                        <div className="p-4">
+                          {field.prefilled && <PrefilledMark />}
+                          <EditField field={field} renderContext={renderContext} />
                         </div>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                      ) : inline && inline.activeId === field.propertyId ? (
+                        <div className="bg-subtle/40 p-4">{inline.render(field)}</div>
+                      ) : (
+                        <div
+                          className="group/inline grid grid-cols-1 gap-1 px-4 py-3 sm:grid-cols-3 sm:gap-3"
+                          onDoubleClick={inlineEditable ? inlineDoubleClick(() => inline.start(field)) : undefined}
+                        >
+                          <div className="flex min-w-0 items-start gap-1 text-[13px] text-muted">
+                            <span className="min-w-0 break-words">{labelOf(field)}</span>
+                            {inlineEditable && (
+                              <InlineEditButton label={labelOf(field)} onClick={() => inline.start(field)} />
+                            )}
+                          </div>
+                          <div className="min-w-0 text-sm break-words text-ink sm:col-span-2">
+                            <PropertyValue value={field.value} displayConfig={field.displayConfig} context={renderContext} />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -377,7 +601,11 @@ export function EditField({ field, renderContext }: { field: FieldData; renderCo
         hint={
           field.type === "button"
             ? undefined
-            : field.readonly
+            : field.type === "formula"
+              ? "Tự tính theo công thức"
+              : field.type === "key"
+                ? "Tự đánh số khi tạo item"
+                : field.readonly
               ? "Chỉ đọc — Notion không cho sửa kiểu này qua API"
               : "Chưa sửa được kiểu này trong Hallery"
         }
@@ -448,25 +676,47 @@ export function EditField({ field, renderContext }: { field: FieldData; renderCo
       );
     case "select":
     case "status":
+    case "multi_select":
       return (
         <>
           {manifest}
-          <SelectField
-            fieldName={fieldName}
-            label={label}
-            options={field.options ?? []}
-            currentValue={String(defaultValue)}
-            allowCustom={field.type === "select"}
-          />
+          <ChoiceField field={field} fieldName={fieldName} label={label} />
         </>
       );
-    case "multi_select": {
-      const current = field.value.type === "multi_select" ? field.value.multi_select.map((o) => o.name) : [];
+    case "color": {
+      const labelId = `label-${field.propertyId}`;
+      const raw = (field.value as unknown as { color?: unknown }).color;
       return (
-        <>
+        <div className="flex flex-col">
           {manifest}
-          <MultiSelectField fieldName={fieldName} label={label} options={field.options ?? []} currentValues={current} />
-        </>
+          <span id={labelId} className="field-label">
+            {label}
+          </span>
+          <ColorPicker name={fieldName} label={label} labelledBy={labelId} initial={colorToText(parseColorValue(raw))} />
+        </div>
+      );
+    }
+    case "category": {
+      const labelId = `label-${field.propertyId}`;
+      const picked = parseCategoryEntries((field.value as unknown as { category?: unknown }).category).map((entry) => entry.id);
+      return (
+        <div className="flex flex-col">
+          {manifest}
+          <span id={labelId} className="field-label">
+            {label}
+          </span>
+          <CategoryPicker
+            name={fieldName}
+            label={label}
+            labelledBy={labelId}
+            options={field.category?.options ?? []}
+            multiple={field.category?.multiple ?? false}
+            ready={field.category?.ready ?? false}
+            initial={picked}
+            galleryId={renderContext.galleryId}
+            propertyId={field.propertyId}
+          />
+        </div>
       );
     }
     default:
@@ -593,28 +843,32 @@ function DateField({
             </>
           )}
         </div>
-        <div className="flex flex-wrap gap-3 text-xs text-muted">
-          <label className="flex items-center gap-1.5">
-            <input type="checkbox" checked={withTime} onChange={(event) => setWithTime(event.target.checked)} className="accent-brand" />
-            Có giờ
-          </label>
-          <label className="flex items-center gap-1.5">
-            <input type="checkbox" checked={withEnd} onChange={(event) => setWithEnd(event.target.checked)} className="accent-brand" />
-            Có ngày kết thúc
-          </label>
-          {start.date && (
-            <button
-              type="button"
-              onClick={() => {
-                setStart({ date: "", time: "" });
-                setEnd({ date: "", time: "" });
-              }}
-              className="link text-xs"
-            >
-              Xoá ngày
-            </button>
-          )}
-        </div>
+        {/* A time and an end only mean something once there is a day; until then the field
+            is one box. A date that already has either keeps its switches. */}
+        {(start.date || withTime || withEnd) && (
+          <div className="flex animate-swap-in flex-wrap gap-3 text-xs text-muted">
+            <label className="flex items-center gap-1.5">
+              <input type="checkbox" checked={withTime} onChange={(event) => setWithTime(event.target.checked)} className="accent-brand" />
+              Có giờ
+            </label>
+            <label className="flex items-center gap-1.5">
+              <input type="checkbox" checked={withEnd} onChange={(event) => setWithEnd(event.target.checked)} className="accent-brand" />
+              Có ngày kết thúc
+            </label>
+            {start.date && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStart({ date: "", time: "" });
+                  setEnd({ date: "", time: "" });
+                }}
+                className="link text-xs"
+              >
+                Xoá ngày
+              </button>
+            )}
+          </div>
+        )}
       </div>
       <input type="hidden" name={fieldName} value={joinDate(start.date, withTime ? start.time : "")} />
       <input
@@ -666,143 +920,34 @@ function DurationField({
   );
 }
 
-const CUSTOM = "__custom__";
-
-function SelectField({
-  fieldName,
-  label,
-  options,
-  currentValue,
-  allowCustom,
-}: {
-  fieldName: string;
-  label: string;
-  options: string[];
-  currentValue: string;
-  /** Status options can only be chosen; Notion refuses a new one from a page write. */
-  allowCustom: boolean;
-}) {
-  const isKnown = currentValue === "" || options.includes(currentValue);
-  const [mode, setMode] = useState<"existing" | "custom">(isKnown ? "existing" : "custom");
-  const [customValue, setCustomValue] = useState(isKnown ? "" : currentValue);
-
+/** A select, status or multi-select as pills; typing a new name creates it (status: choose only). */
+function ChoiceField({ field, fieldName, label }: { field: FieldData; fieldName: string; label: string }) {
+  const value = field.value;
+  const initial =
+    value.type === "multi_select"
+      ? value.multi_select.map((option) => option.name)
+      : value.type === "select"
+        ? [value.select?.name ?? ""]
+        : value.type === "status"
+          ? [value.status?.name ?? ""]
+          : [];
+  const labelId = `label-${field.propertyId}`;
   return (
-    <FieldRow label={label}>
-      {mode === "existing" ? (
-        <select
-          name={fieldName}
-          aria-label={label}
-          defaultValue={currentValue}
-          onChange={(e) => {
-            if (e.target.value === CUSTOM) setMode("custom");
-          }}
-          className="input"
-        >
-          <option value="">— Trống —</option>
-          {options.map((opt) => (
-            <option key={opt} value={opt}>
-              {opt}
-            </option>
-          ))}
-          {allowCustom && <option value={CUSTOM}>+ Option mới…</option>}
-        </select>
-      ) : (
-        <div className="flex items-center gap-2">
-          <input
-            type="text"
-            name={fieldName}
-            aria-label={label}
-            value={customValue}
-            onChange={(e) => setCustomValue(e.target.value)}
-            placeholder="Tên option mới"
-            autoFocus
-            className="input"
-          />
-          {options.length > 0 && (
-            <button type="button" onClick={() => setMode("existing")} className="btn btn-ghost btn-sm">
-              Chọn có sẵn
-            </button>
-          )}
-        </div>
-      )}
-    </FieldRow>
-  );
-}
-
-function MultiSelectField({
-  fieldName,
-  label,
-  options,
-  currentValues,
-}: {
-  fieldName: string;
-  label: string;
-  options: string[];
-  currentValues: string[];
-}) {
-  const [selected, setSelected] = useState<string[]>(currentValues);
-  const [customValue, setCustomValue] = useState("");
-  const remaining = options.filter((o) => !selected.includes(o));
-
-  function addValue(raw: string) {
-    const value = raw.trim();
-    if (value && !selected.includes(value)) setSelected((s) => [...s, value]);
-  }
-
-  return (
-    <FieldRow label={label}>
-      <div className="mb-2 flex flex-wrap gap-1.5">
-        {selected.length === 0 && <span className="text-xs text-faint">Chưa chọn gì</span>}
-        {selected.map((v) => (
-          <span key={v} className="inline-flex items-center gap-1 rounded-full bg-subtle py-0.5 pr-1 pl-2.5 text-xs text-ink-soft ring-1 ring-line">
-            {v}
-            <button
-              type="button"
-              onClick={() => setSelected((s) => s.filter((x) => x !== v))}
-              className="rounded-full p-0.5 text-faint hover:bg-line hover:text-ink"
-              aria-label={`Bỏ ${v}`}
-            >
-              <Icon name="x" className="size-3" />
-            </button>
-            <input type="hidden" name={fieldName} value={v} />
-          </span>
-        ))}
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {remaining.length > 0 && (
-          <select
-            value=""
-            aria-label={`Thêm vào ${label}`}
-            onChange={(e) => {
-              if (e.target.value) addValue(e.target.value);
-            }}
-            className="input w-auto"
-          >
-            <option value="">+ Thêm từ option có sẵn…</option>
-            {remaining.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
-              </option>
-            ))}
-          </select>
-        )}
-        <input
-          type="text"
-          value={customValue}
-          aria-label={`Option mới cho ${label}`}
-          onChange={(e) => setCustomValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              addValue(customValue);
-              setCustomValue("");
-            }
-          }}
-          placeholder="Gõ tên mới rồi Enter"
-          className="input min-w-40 flex-1"
-        />
-      </div>
-    </FieldRow>
+    <div className="flex flex-col">
+      <span id={labelId} className="field-label">
+        {label}
+      </span>
+      <OptionPicker
+        name={fieldName}
+        label={label}
+        labelledBy={labelId}
+        options={field.options ?? []}
+        colors={field.optionColors}
+        multiple={field.type === "multi_select"}
+        initial={initial}
+        allowCreate={field.type !== "status"}
+      />
+    </div>
   );
 }
 

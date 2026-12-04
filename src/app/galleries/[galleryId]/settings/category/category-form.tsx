@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { saveCategoryAxes } from "./actions";
 import { Icon } from "@/components/icons";
+import { typeWord } from "@/lib/type-words";
 
 type Candidate = { id: string; name: string; type: string; chosen: boolean };
 type FormState = { savedAt: number | null; error: string | null };
@@ -43,7 +44,7 @@ export function CategoryForm({ galleryId, candidates }: { galleryId: string; can
               />
               <span className="min-w-0">
                 <span className="font-medium text-ink">{candidate.name}</span>
-                <span className="ml-2 rounded-full bg-subtle px-2 py-0.5 font-mono text-[11px] text-faint">{candidate.type}</span>
+                <span className="ml-2 rounded-full bg-subtle px-2 py-0.5 text-[11px] text-faint">{typeWord(candidate.type)}</span>
                 {isRelation && (
                   <span className="mt-1 block text-xs">
                     Chưa phân loại được theo liên kết — dùng nút “Liên kết” trên Gallery để chuyển sang bảng đó.

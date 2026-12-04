@@ -3,7 +3,7 @@ import { Icon } from "@/components/icons";
 
 export default function NotFound() {
   return (
-    <div className="mx-auto flex w-full max-w-lg flex-1 flex-col items-start justify-center gap-4 px-6 py-20">
+    <div className="mx-auto flex w-full max-w-lg flex-1 animate-page-in flex-col items-start justify-center gap-4 px-6 py-20">
       <span className="display text-6xl text-faint">404</span>
       <h1 className="display text-2xl text-ink">Không tìm thấy</h1>
       <p className="text-sm leading-relaxed text-ink-soft">

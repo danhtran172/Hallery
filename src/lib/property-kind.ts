@@ -1,4 +1,5 @@
 import type { PageObjectResponse } from "@notionhq/client";
+import { typeWord } from "@/lib/type-words";
 
 /**
  * Formula and rollup properties are containers — what matters for display is what they
@@ -22,10 +23,13 @@ export function configTypeOf(notionPropertyType: string, resolvedType: string | 
   return resolvedType;
 }
 
-/** Human label for the settings screen, e.g. "formula → number". */
+/**
+ * Human label for the settings screens, in the words the card editor already uses:
+ * "Chọn nhiều", "Công thức → Số" — not Notion's identifiers ("multi_select").
+ */
 export function describePropertyType(notionPropertyType: string, resolvedType: string | null): string {
-  if (!DERIVED_TYPES.has(notionPropertyType)) return notionPropertyType;
-  return resolvedType ? `${notionPropertyType} → ${resolvedType}` : `${notionPropertyType} → ?`;
+  if (!DERIVED_TYPES.has(notionPropertyType)) return typeWord(notionPropertyType);
+  return resolvedType ? typeWord(notionPropertyType, resolvedType) : `${typeWord(notionPropertyType)} → ?`;
 }
 
 /**
@@ -54,6 +58,8 @@ const VALID_KINDS: Record<string, string[]> = {
   select: ["pill", "text"],
   status: ["pill", "text"],
   multi_select: ["pill", "text"],
+  category: ["pill", "text"],
+  color: ["dot_label", "dot", "chip"],
   rich_text: ["plain"],
 };
 

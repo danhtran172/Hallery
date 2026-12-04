@@ -5,6 +5,8 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { inspectToken, looksLikeIntegrationToken } from "@/lib/notion";
 import { currentOwnerId } from "@/lib/auth/access";
+import { removeNativeFiles } from "@/lib/native-files";
+import { LOCAL_WORKSPACE_NAME, hasNotion } from "@/lib/workspace-kind";
 
 export type ConnectState = { error: string | null };
 
@@ -87,6 +89,8 @@ async function findByStoredToken(ownerId: string, botId: string) {
   const unknown = await db.workspace.findMany({ where: { ownerId, notionBotId: null }, orderBy: { createdAt: "asc" }, take: 10 });
   let match: (typeof unknown)[number] | null = null;
   for (const workspace of unknown) {
+    // Started without Notion: there is no token to ask Notion about.
+    if (!hasNotion(workspace)) continue;
     const inspection = await inspectToken(workspace.accessToken);
     if (!inspection.ok) continue;
     await db.workspace.update({ where: { id: workspace.id }, data: { notionBotId: inspection.botId } });
@@ -96,13 +100,29 @@ async function findByStoredToken(ownerId: string, botId: string) {
 }
 
 /**
+ * Starts without Notion: a workspace with no token, whose galleries all keep their data in
+ * Hallery (lib/workspace-kind). One per account — asking again opens the one already there —
+ * and the home page then opens "create a gallery" straight away.
+ */
+export async function startWithoutNotion(): Promise<void> {
+  const ownerId = await currentOwnerId();
+  const existing = await db.workspace.findFirst({ where: { ownerId, accessToken: "" }, select: { id: true } });
+  const workspace =
+    existing ?? (await db.workspace.create({ data: { name: LOCAL_WORKSPACE_NAME, accessToken: "", ownerId }, select: { id: true } }));
+  revalidatePath("/", "layout");
+  redirect(`/?create=${workspace.id}`);
+}
+
+/**
  * Removes a workspace from Hallery — its galleries and every Hallery-only setting with it.
- * Nothing in Notion is touched; reconnecting later starts that workspace afresh.
+ * Nothing in Notion is touched; reconnecting later starts that workspace afresh. Native
+ * galleries are the exception that matters: their records and files exist only here, and
+ * go with it (the confirmation says so).
  */
 export async function removeWorkspace(workspaceId: string): Promise<void> {
   const ownerId = await currentOwnerId();
   if (!(await db.workspace.findFirst({ where: { id: workspaceId, ownerId }, select: { id: true } }))) redirect("/");
-  const galleries = await db.gallery.findMany({ where: { workspaceId }, select: { id: true } });
+  const galleries = await db.gallery.findMany({ where: { workspaceId }, select: { id: true, source: true } });
   const galleryIds = galleries.map((gallery) => gallery.id);
   // Spelled out rather than left to ON DELETE CASCADE, which SQLite only honours when the
   // connection has foreign keys switched on.
@@ -112,10 +132,15 @@ export async function removeWorkspace(workspaceId: string): Promise<void> {
     db.galleryView.deleteMany({ where: { galleryId: { in: galleryIds } } }),
     db.galleryNotionCache.deleteMany({ where: { galleryId: { in: galleryIds } } }),
     db.coverPosition.deleteMany({ where: { galleryId: { in: galleryIds } } }),
+    db.nativeItem.deleteMany({ where: { galleryId: { in: galleryIds } } }),
+    db.nativeProperty.deleteMany({ where: { galleryId: { in: galleryIds } } }),
+    db.itemImage.deleteMany({ where: { galleryId: { in: galleryIds } } }),
     db.gallery.updateMany({ where: { id: { in: galleryIds } }, data: { parentGalleryId: null } }),
     db.gallery.deleteMany({ where: { id: { in: galleryIds } } }),
     db.workspace.deleteMany({ where: { id: workspaceId, ownerId } }),
   ]);
+  // Any gallery may hold files now: a native one its data, any one its preview pictures.
+  for (const gallery of galleries) await removeNativeFiles(gallery.id).catch(() => undefined);
   revalidatePath("/", "layout");
   redirect("/");
 }

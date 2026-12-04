@@ -21,7 +21,16 @@ import {
 import { syncPropertyConfigs, syncResolvedTypes } from "@/lib/property-config-sync";
 import { CategoryBar } from "@/components/category-bar";
 import { bucketPages, filterPagesByCategory } from "@/lib/category";
-import { ARRANGEMENTS, TITLE_FIELD_ID, cardKindOf, isRoundCover, parseCardLayout, resolveCardLayout } from "@/lib/card-layout";
+import {
+  ARRANGEMENTS,
+  TITLE_FIELD_ID,
+  cardKindOf,
+  cardRowShare,
+  cardWidthFactor,
+  isRoundCover,
+  parseCardLayout,
+  resolveCardLayout,
+} from "@/lib/card-layout";
 import { CreateItemPopup, type CreateFormField } from "@/components/create-item-popup";
 import { FORM_FIELD_TYPES, parseFormDefaults, parseFormLastValues, resolveDefaultValue } from "@/lib/create-form";
 import { GalleryToolbar, type ToolbarProperty } from "@/components/gallery-toolbar";
@@ -29,11 +38,14 @@ import { GalleryViewBar } from "@/components/gallery-view-bar";
 import {
   RETURN_PARAM,
   applyGalleryQuery,
+  distinctValues,
   groupPages,
   isQueryActive,
   parseGalleryQuery,
   returnQueryString,
 } from "@/lib/gallery-query";
+import { categoryFieldOf, hasCategoryColumns } from "@/lib/item-fields";
+import { categoryOptionsOf } from "@/lib/native-store";
 import { ensureGalleryViews, parseViewLayoutConfig, parseViewQuery, viewTypeOf } from "@/lib/gallery-view";
 import { configTypeOf } from "@/lib/property-kind";
 import { parseDisplayConfig } from "@/lib/display-config";
@@ -41,11 +53,17 @@ import { RelationGalleryMenu } from "@/components/relation-gallery-menu";
 import { listRelationGalleries } from "@/lib/relation-galleries";
 import { GallerySyncHeartbeat } from "@/components/gallery-sync-heartbeat";
 import { DeferredCards } from "@/components/deferred-cards";
+import { AutoHideBar } from "@/components/auto-hide-bar";
 import { LoadMore } from "@/components/load-more";
 import { GalleryCard, type CardCoverModel } from "@/components/gallery-card";
+import { CardPreviewPanel, type PreviewEntry, type ResolvedPreview } from "@/components/card-preview-panel";
+import { defaultPreviewConfig, isImageSetId, parseImageSets, parsePreviewConfig, previewHasContent } from "@/lib/card-preview";
+import { itemImagesFor } from "@/lib/item-images";
+import type { PreviewEditorData } from "@/components/preview-editor-dialog";
 import { buildButtonConfigs, buildRelationLinks } from "@/lib/render-context";
 import { itemHref, type RenderContext } from "@/lib/property-render";
 import { shortHash } from "@/lib/short-hash";
+import { hasNotion } from "@/lib/workspace-kind";
 import { notionPageUrl } from "@/lib/notion-url";
 import { GalleryHeader, type SettingsLink } from "@/components/gallery-header";
 import { GalleryTableRow, buildTableCells, type TableThumb } from "@/components/gallery-table";
@@ -62,7 +80,9 @@ import {
 import { TrashedGalleryState } from "@/components/trashed-gallery";
 import { settingsHref } from "@/components/settings-header";
 import { Icon } from "@/components/icons";
+import { SourceTag } from "@/components/source-tag";
 import { requestTime } from "@/lib/relative-time";
+import { optionColorsOf } from "@/lib/pill-colors";
 import {
   coverSourceFingerprint,
   storedCoverCardUrl,
@@ -125,6 +145,7 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
   // Trashed: the address still explains itself, but nothing here keeps syncing or writing.
   if (gallery.deletedAt) return <TrashedGalleryState galleryId={galleryId} name={gallery.name} />;
   const parent = gallery.parentGallery && !gallery.parentGallery.deletedAt ? gallery.parentGallery : null;
+  const native = gallery.source === "native";
 
   // Galleries nested together read as one set of tabs: the parent, then siblings in sidebar
   // order around this gallery's own views, then its children. See GalleryViewBar. Started
@@ -243,6 +264,51 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
   const showCover = Boolean(coverFrame);
   const visibleIds = visiblePages.map((page) => page.id);
 
+  // The hover preview of this view, resolved once for every card. Image properties are the
+  // gallery's; their pictures are read below only when the preview shows one.
+  const imageSets = parseImageSets(galleryConfig.imageSets);
+  const imageSetNames = new Map(imageSets.map((set) => [set.id, set.name]));
+  const managedPreviewIds = new Map(managed.map((config) => [config.notionPropertyId, config]));
+  const previewConfig =
+    parsePreviewConfig(viewConfig.preview) ??
+    defaultPreviewConfig(
+      managed
+        .filter((config) => config.notionPropertyType !== "title" && config.notionPropertyType !== "button")
+        .map((config) => config.notionPropertyId),
+      imageSets,
+    );
+  const resolvedPreview: ResolvedPreview | null =
+    !isTable && previewConfig.enabled && previewHasContent(previewConfig)
+      ? {
+          title: previewConfig.title,
+          cover: previewConfig.cover,
+          entries: previewConfig.fields.flatMap((field): PreviewEntry[] => {
+            if (isImageSetId(field.id)) {
+              const name = imageSetNames.get(field.id);
+              return name ? [{ kind: "images", id: field.id, label: name, showLabel: field.showLabel }] : [];
+            }
+            const config = managedPreviewIds.get(field.id);
+            if (!config) return [];
+            return [
+              {
+                kind: "property",
+                id: field.id,
+                label: parseDisplayConfig(config.displayConfig).nameOverride?.trim() || config.notionPropertyName,
+                showLabel: field.showLabel,
+                displayConfig: config.displayConfig,
+              },
+            ];
+          }),
+        }
+      : null;
+  const previewImagesPending =
+    resolvedPreview?.entries.some((entry) => entry.kind === "images")
+      ? itemImagesFor(galleryId, visibleIds).catch((error) => {
+          console.error("Preview images query failed", error);
+          return new Map<string, Map<string, never[]>>();
+        })
+      : null;
+
   // Everything per-card the grid needs, in one round of parallel local reads. The cover
   // manifest covers page/property sources without a request per card; content-image
   // sources stay lazy, looked up only once a card nears the viewport.
@@ -252,19 +318,25 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
     dataSource ? listRelationGalleries(gallery.workspaceId, dataSource.properties) : [],
     buildRelationLinks({ workspaceId: gallery.workspaceId, dataSource, pages: visiblePages, crawl: false }),
   ]);
+  const previewImages = previewImagesPending ? await previewImagesPending : null;
   const cachedCoversByPageId = new Map(cachedCoverPreviews.map((cached) => [cached.notionPageId, cached]));
   const positions = new Map(positionRows.map((position) => [position.notionPageId, position]));
+
+  // undefined: a content image nobody has looked for yet.
+  // A native record carries its body picture itself; only a Notion page's is looked up.
+  const coverSourceOf = (page: PageObjectResponse): string | null | undefined => {
+    const cached = cachedCoversByPageId.get(page.id);
+    return viewConfig.coverSource === CONTENT_IMAGE && !native
+      ? cached?.storedFile
+        ? storedCoverUrl(page.id)
+        : (cached?.imageUrl ?? undefined)
+      : resolveCoverUrl(page, viewConfig.coverSource);
+  };
 
   const coverModelOf = (page: PageObjectResponse): CardCoverModel | null => {
     if (!coverFrame) return null;
     const cached = cachedCoversByPageId.get(page.id);
-    // undefined: a content image nobody has looked for yet.
-    const sourceUrl =
-      viewConfig.coverSource === CONTENT_IMAGE
-        ? cached?.storedFile
-          ? storedCoverUrl(page.id)
-          : (cached?.imageUrl ?? undefined)
-        : resolveCoverUrl(page, viewConfig.coverSource);
+    const sourceUrl = coverSourceOf(page);
     const sourceKey = cached?.storedFile ? `stored:${cached.storedFile}` : sourceUrl ? coverSourceFingerprint(sourceUrl) : null;
     const variants =
       cached?.thumbnailFile && cached.cardFile && cached.detailFile && sourceKey && cached.thumbnailSource === sourceKey
@@ -292,9 +364,13 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
   const lastValues = parseFormLastValues(galleryConfig.formLastValues);
   const managedById = new Map(managed.map((config) => [config.notionPropertyId, config]));
 
-  const formFields: CreateFormField[] = (
-    formLayout ? Object.values(formLayout.regions).flatMap((grid) => grid.boxes.flatMap((box) => box.fields)) : []
-  ).flatMap((field) => {
+  const formFieldIds = formLayout
+    ? Object.values(formLayout.regions).flatMap((grid) => grid.boxes.flatMap((box) => box.fields))
+    : [];
+  // A Category field in the form lists its whole Category table; read only when one is there.
+  const formHasCategory = formFieldIds.some((field) => managedById.get(field.id)?.notionPropertyType === "category");
+  const categoryOptions = native && formHasCategory && hasCategoryColumns(dataSource) ? await categoryOptionsOf(galleryId) : {};
+  const formFields: CreateFormField[] = formFieldIds.flatMap((field) => {
     const isTitle = field.id === TITLE_FIELD_ID;
     const config = managedById.get(field.id);
     if (!isTitle && !config) return [];
@@ -311,6 +387,8 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
         label,
         type,
         options: optionsOf(dataSource?.properties[name]),
+        optionColors: optionColorsOf(dataSource?.properties[name]),
+        category: categoryFieldOf(dataSource?.properties[name] as { type: string } | undefined, categoryOptions[field.id]),
         required: formDefaults[field.id]?.required === true,
         initialValue: resolveDefaultValue(formDefaults[field.id], type, lastValues, field.id),
       },
@@ -343,19 +421,39 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
     notionPropertyId: config.notionPropertyId,
     name: parseDisplayConfig(config.displayConfig).nameOverride?.trim() || config.notionPropertyName,
     configType: configTypeOf(config.notionPropertyType, config.resolvedType),
-    options: optionsOf(dataSource?.properties[config.notionPropertyName]),
+    // Categories and colours have no option list of their own: filter by what the rows hold.
+    options:
+      config.notionPropertyType === "category" || config.notionPropertyType === "color"
+        ? distinctValues(allPages, config.notionPropertyId)
+        : optionsOf(dataSource?.properties[config.notionPropertyName]),
   }));
 
   const buttons = buildButtonConfigs(gallery.propertyConfigs);
   const renderCards = (list: PageObjectResponse[]) =>
     list.map((page) => {
       const context: RenderContext = { galleryId, pageId: page.id, surface: "card", relations: relationLinks, buttons };
+      const title = getPageTitle(page, titlePropertyName);
+      const icon = getPageIcon(page);
+      const coverModel = resolvedPreview?.cover ? coverModelOf(page) : null;
       return (
         <GalleryCard
           key={page.id}
           page={page}
-          title={getPageTitle(page, titlePropertyName)}
-          icon={getPageIcon(page)}
+          title={title}
+          icon={icon}
+          preview={
+            resolvedPreview && (
+              <CardPreviewPanel
+                page={page}
+                title={title}
+                icon={icon}
+                coverUrl={resolvedPreview.cover ? (coverModel?.imageUrl ?? coverSourceOf(page) ?? null) : null}
+                preview={resolvedPreview}
+                images={previewImages?.get(page.id)}
+                context={context}
+              />
+            )
+          }
           href={`${itemHref(galleryId, page.id)}${itemSuffix}`}
           layout={cardLayout}
           kind={cardKind}
@@ -367,12 +465,23 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
       );
     });
 
-  const gridStyle = { "--cards-per-row": cardsPerRow } as React.CSSProperties;
+  // How wide a card is for its picture's shape; the grid fits rows of about that width.
+  const cardFactor = cardWidthFactor(
+    cardLayout.arrangement,
+    cardKindOrientation,
+    coverRatio ?? "16:9",
+    cardLayout.extended,
+  );
+  const gridStyle = {
+    "--cards-per-row": cardsPerRow,
+    "--card-factor": cardFactor,
+    "--card-cap": cardRowShare(cardFactor),
+  } as React.CSSProperties;
   const renderPrioritizedGrid = (list: PageObjectResponse[]) => {
     const eager = list.filter((page) => eagerPageIds.has(page.id));
     const deferred = list.filter((page) => !eagerPageIds.has(page.id));
     return (
-      <div className="gallery-grid flex flex-wrap items-start" style={gridStyle}>
+      <div className="gallery-grid" style={gridStyle}>
         {renderCards(eager)}
         {deferred.length > 0 && <DeferredCards>{renderCards(deferred)}</DeferredCards>}
       </div>
@@ -444,6 +553,17 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
     icon: "eye",
     hint,
   });
+  // A native gallery's columns are Hallery's to change, from one more settings screen.
+  const structureLinks: SettingsLink[] = native
+    ? [
+        {
+          href: settingsHref(galleryId, "structure", activeView.id, returnQuery),
+          label: "Cấu trúc",
+          icon: "database",
+          hint: "Thêm, đổi tên, xoá cột của database",
+        },
+      ]
+    : [];
   const categoryLink: SettingsLink = {
     href: settingsHref(galleryId, "category", activeView.id, returnQuery),
     label: "Phân loại",
@@ -462,6 +582,7 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
         hint: "Ảnh bìa, khung card, Card Detail và form thêm",
       },
       categoryLink,
+      ...structureLinks,
     ],
     table: [
       displayLink("Định dạng giá trị trong từng ô"),
@@ -478,7 +599,22 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
         hint: "Bố cục khi mở một dòng, và form thêm item",
       },
       categoryLink,
+      ...structureLinks,
     ],
+  };
+
+  // What the preview editor offers: every managed property but the title (its own switch)
+  // and buttons (nothing to glance at), then the gallery's image properties.
+  const previewEditor: PreviewEditorData = {
+    config: previewConfig,
+    properties: managed
+      .filter((config) => config.notionPropertyType !== "title" && config.notionPropertyType !== "button")
+      .map((config) => ({
+        id: config.notionPropertyId,
+        name: parseDisplayConfig(config.displayConfig).nameOverride?.trim() || config.notionPropertyName,
+        type: configTypeOf(config.notionPropertyType, config.resolvedType),
+      })),
+    imageSets,
   };
 
   /** The current Gallery address minus some state — for "clear this" links in empty states. */
@@ -504,16 +640,18 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
   const syncedAt = gallery.notionCache ? (gallery.notionCache.lastDeltaSyncAt ?? gallery.notionCache.updatedAt) : null;
 
   return (
-    <div className="gallery-area w-full flex-1 px-5 py-6 sm:px-8 sm:py-8">
+    <div className="gallery-area w-full flex-1 animate-page-in px-5 py-6 sm:px-8 sm:py-8">
       {snapshot.syncProblem && <NotionProblemBanner problem={snapshot.syncProblem} context={problemContext} />}
 
       <GalleryHeader
         galleryId={galleryId}
         name={gallery.name}
-        notionUrl={notionPageUrl(gallery.notionDatabaseId)}
+        notionUrl={native ? null : notionPageUrl(gallery.notionDatabaseId)}
+        native={native}
         viewId={activeView.id}
         viewType={viewType}
         settingsByType={settingsByType}
+        preview={previewEditor}
         crumbs={
           <nav aria-label="Vị trí" className="flex min-w-0 items-center gap-1 text-[13px] text-muted">
             <Link href="/" className="rounded-md hover:text-ink">
@@ -540,24 +678,50 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
             <span aria-hidden className="px-1 text-faint">
               ·
             </span>
-            <GallerySyncHeartbeat
-              galleryId={galleryId}
-              syncedAt={syncedAt ? syncedAt.getTime() : null}
-              renderedAt={requestTime()}
-            />
+            {native ? (
+              <>
+                {/* Nothing to sync with: every save lands in Hallery's own tables directly. */}
+                <span
+                  className="inline-flex h-6 items-center gap-1.5 rounded-full px-2 text-xs text-muted"
+                  title="Dữ liệu nằm trong database của Hallery"
+                >
+                  <Icon name="database" className="size-3.5" />
+                  Lưu trên Hallery
+                </span>
+                {galleryConfig.categoryTable && (
+                  <span
+                    className="inline-flex h-6 items-center gap-1.5 rounded-full bg-brand-soft px-2.5 text-xs font-medium text-brand-ink"
+                    title="Các bảng khác chọn từ bảng này qua cột Category"
+                  >
+                    <Icon name="tag" className="size-3.5" />
+                    Bảng Category
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                <SourceTag source="notion" />
+                <GallerySyncHeartbeat
+                  galleryId={galleryId}
+                  syncedAt={syncedAt ? syncedAt.getTime() : null}
+                  renderedAt={requestTime()}
+                />
+              </>
+            )}
           </>
         }
         actions={
           <>
             <RelationGalleryMenu galleryId={galleryId} entries={relationGalleries} />
-            <CreateItemPopup galleryId={galleryId} fields={formFields} columns={formColumns} cover={formCover} />
+            <CreateItemPopup galleryId={galleryId} fields={formFields} columns={formColumns} cover={formCover} native={native} />
           </>
         }
       />
 
       {/* Sticky on wider screens so search and filters stay in reach down a long grid; on a
-          phone it would eat a fifth of the screen. */}
-      <div className="relative z-20 -mx-5 mb-5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-y border-line bg-surface/85 px-5 py-2.5 backdrop-blur-md sm:-mx-8 sm:px-8 md:sticky md:top-0">
+          phone it would eat a fifth of the screen. It slides away while the reader scrolls
+          down and returns on the first scroll up (AutoHideBar). */}
+      <AutoHideBar className="relative z-20 -mx-5 mb-5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-y border-line bg-surface/85 px-5 py-2.5 backdrop-blur-md sm:-mx-8 sm:px-8 md:sticky md:top-0">
         <GalleryViewBar
           workspaceId={gallery.workspaceId}
           galleryId={galleryId}
@@ -566,6 +730,7 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
           activeViewId={activeView.id}
           linkedBefore={linkedBefore.map(linkedTab)}
           linkedAfter={linkedAfter.map(linkedTab)}
+          notion={hasNotion(gallery.workspace)}
         />
         <GalleryToolbar
           galleryId={galleryId}
@@ -577,7 +742,7 @@ export default async function GalleryPage({ params, searchParams }: PageProps<"/
           pickTargets={pages.map((page) => page.id)}
           randomPickEnabled={galleryConfig.randomPick !== false}
         />
-      </div>
+      </AutoHideBar>
 
       {activeAxis && buckets.length > 0 && (
         <CategoryBar

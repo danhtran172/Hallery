@@ -3,7 +3,7 @@ import { RETURN_PARAM, galleryHrefFromReturn } from "@/lib/gallery-query";
 import { Icon, type IconName } from "@/components/icons";
 import type { ViewType } from "@/lib/table-layout";
 
-export type SettingsSection = "display" | "card" | "table" | "category";
+export type SettingsSection = "display" | "card" | "table" | "category" | "structure";
 
 type Section = { id: SettingsSection; label: string; icon: IconName; extra?: Record<string, string> };
 
@@ -25,6 +25,9 @@ const SECTIONS: Record<ViewType, Section[]> = {
     { id: "category", label: "Phân loại", icon: "tag" },
   ],
 };
+
+/** A native gallery's columns are Hallery's own, so it has one more screen: its structure. */
+const STRUCTURE: Section = { id: "structure", label: "Cấu trúc", icon: "database" };
 
 /** The query a settings screen carries: the view being edited and the way back to the grid. */
 export function settingsQuery(viewId: string | undefined, back: string | undefined, extra?: Record<string, string>) {
@@ -55,6 +58,7 @@ export function SettingsHeader({
   active,
   description,
   compact,
+  native = false,
 }: {
   galleryId: string;
   galleryName: string;
@@ -67,8 +71,10 @@ export function SettingsHeader({
   description?: React.ReactNode;
   /** Tighter spacing for full-height editors. */
   compact?: boolean;
+  /** The gallery keeps its data in Hallery, which adds the structure screen. */
+  native?: boolean;
 }) {
-  const sections = SECTIONS[viewType];
+  const sections = native ? [...SECTIONS[viewType], STRUCTURE] : SECTIONS[viewType];
   const backHref = back ? galleryHrefFromReturn(galleryId, back) : `/galleries/${galleryId}${viewId ? `?view=${viewId}` : ""}`;
   return (
     <header className={compact ? "mb-4 shrink-0" : "mb-8"}>

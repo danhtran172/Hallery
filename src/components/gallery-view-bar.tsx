@@ -15,6 +15,7 @@ import { GalleryGlyph } from "@/components/gallery-glyph";
 import { Icon, type IconName } from "@/components/icons";
 import { LinkDatabaseDialog } from "@/components/link-database-dialog";
 import { toast } from "@/components/toaster";
+import { confirmDialog } from "@/components/confirm-dialog";
 import { useDismiss } from "@/lib/use-dismiss";
 import type { ViewType } from "@/lib/table-layout";
 
@@ -24,7 +25,8 @@ export type GalleryViewTab = { id: string; name: string; type: ViewType };
 export type LinkedGalleryTab = { id: string; name: string; icon: string | null };
 
 /**
- * Tabs and the deliberately small set of actions that change the saved view itself.
+ * Tabs and the deliberately small set of actions that change the saved view itself. The
+ * open view's tab doubles as that view's menu, so the bar holds the tabs and one "+".
  *
  * Galleries nested together read as one set of tabs: the ones placed before this gallery
  * (its parent, earlier siblings) sit left of its views, the rest to the right. Those tabs
@@ -38,7 +40,10 @@ export function GalleryViewBar({
   activeViewId,
   linkedBefore = [],
   linkedAfter = [],
+  notion = true,
 }: {
+  /** False in a workspace started without Notion: no Notion database to link or create. */
+  notion?: boolean;
   workspaceId: string;
   galleryId: string;
   galleryName: string;
@@ -51,16 +56,31 @@ export function GalleryViewBar({
   const pathname = usePathname();
   const params = useSearchParams();
   const [pending, startTransition] = useTransition();
-  const [menuOpen, setMenuOpen] = useState(false);
+  // The open view's menu hangs under its own tab: where, measured against the bar, since the
+  // tab strip scrolls sideways and would clip a menu placed inside it.
+  const [menuAt, setMenuAt] = useState<number | null>(null);
+  const menuOpen = menuAt !== null;
+  const closeMenu = () => setMenuAt(null);
   const [addOpen, setAddOpen] = useState(false);
   const [dialog, setDialog] = useState<"link" | "create" | null>(null);
   const [renaming, setRenaming] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   const addRef = useRef<HTMLDivElement>(null);
-  useDismiss(menuRef, menuOpen, () => setMenuOpen(false));
+  // The whole bar counts as inside: a press on the tab itself must toggle the menu, not
+  // close it and open it again.
+  useDismiss(barRef, menuOpen, closeMenu);
   useDismiss(addRef, addOpen, () => setAddOpen(false));
 
+  function toggleMenu(tab: HTMLElement) {
+    if (menuOpen) return setMenuAt(null);
+    const bar = barRef.current?.getBoundingClientRect();
+    const left = tab.getBoundingClientRect().left - (bar?.left ?? 0);
+    // Kept on screen when the tab sits at the bar's right end.
+    setMenuAt(Math.max(0, Math.min(left, (bar?.width ?? 0) - 208)));
+  }
+
   function go(viewId: string) {
+    setMenuAt(null);
     const next = new URLSearchParams(params.toString());
     next.set("view", viewId);
     next.delete("cardPage");
@@ -68,7 +88,7 @@ export function GalleryViewBar({
   }
 
   function run(change: () => Promise<{ error: string | null; viewId?: string }>) {
-    setMenuOpen(false);
+    closeMenu();
     setAddOpen(false);
     startTransition(async () => {
       try {
@@ -91,12 +111,15 @@ export function GalleryViewBar({
     run(() => renameGalleryView(galleryId, activeViewId, name));
   }
 
-  function remove() {
-    if (!window.confirm(`Xoá view “${current?.name ?? ""}”? Bộ lọc, sắp xếp và bố cục card riêng của view này sẽ mất.`)) {
-      setMenuOpen(false);
-      return;
-    }
-    run(() => deleteGalleryView(galleryId, activeViewId));
+  async function remove() {
+    closeMenu();
+    const sure = await confirmDialog({
+      title: `Xoá view “${current?.name ?? ""}”?`,
+      body: "Bộ lọc, sắp xếp và bố cục card riêng của view này sẽ mất.",
+      confirm: "Xoá view",
+      danger: true,
+    });
+    if (sure) run(() => deleteGalleryView(galleryId, activeViewId));
   }
 
   const items: { label: string; icon: IconName; run: () => void; disabled?: boolean; danger?: boolean }[] = [
@@ -104,7 +127,7 @@ export function GalleryViewBar({
       label: "Đổi tên",
       icon: "pencil",
       run: () => {
-        setMenuOpen(false);
+        closeMenu();
         setRenaming(true);
       },
     },
@@ -131,18 +154,22 @@ export function GalleryViewBar({
       icon: "layers",
       run: () => run(() => createGalleryView(galleryId, activeViewId)),
     },
-    {
-      label: "Từ database khác…",
-      hint: "Một database đã có trong Notion, thành tab bên cạnh",
-      icon: "link",
-      run: () => {
-        setAddOpen(false);
-        setDialog("link");
-      },
-    },
+    ...(notion
+      ? [
+          {
+            label: "Từ database khác…",
+            hint: "Một database đã có trong Notion, thành tab bên cạnh",
+            icon: "link" as const,
+            run: () => {
+              setAddOpen(false);
+              setDialog("link");
+            },
+          },
+        ]
+      : []),
     {
       label: "Database mới…",
-      hint: "Tạo database trong Notion rồi thêm làm tab",
+      hint: notion ? "Tạo database (trên Hallery hoặc Notion) rồi thêm làm tab" : "Tạo database mới rồi thêm làm tab",
       icon: "database",
       run: () => {
         setAddOpen(false);
@@ -161,7 +188,7 @@ export function GalleryViewBar({
   }
 
   return (
-    <div className={`flex min-w-0 items-center gap-1 ${pending ? "opacity-70" : ""}`}>
+    <div ref={barRef} className={`relative flex min-w-0 items-center gap-1 transition-opacity ${pending ? "opacity-70" : ""}`}>
       {dialog === "link" && (
         <LinkDatabaseDialog
           gallery={{ id: galleryId, name: galleryName }}
@@ -173,6 +200,7 @@ export function GalleryViewBar({
         <CreateDatabaseDialog
           workspaceId={workspaceId}
           parentGallery={{ id: galleryId, name: galleryName }}
+          notion={notion}
           onClose={() => setDialog(null)}
         />
       )}
@@ -198,16 +226,49 @@ export function GalleryViewBar({
               type="button"
               role="tab"
               aria-selected={view.id === activeViewId}
-              onClick={() => (view.id === activeViewId ? setRenaming(true) : go(view.id))}
-              title={view.id === activeViewId ? "Bấm lần nữa để đổi tên" : undefined}
+              // The open view's tab is also its menu: rename, duplicate, move, delete. One
+              // press less to find, and one button less in the bar, than a separate "⋯".
+              {...(view.id === activeViewId ? { "aria-haspopup": "menu" as const, "aria-expanded": menuOpen } : {})}
+              disabled={pending && view.id === activeViewId}
+              onClick={(event) => (view.id === activeViewId ? toggleMenu(event.currentTarget) : go(view.id))}
+              title={view.id === activeViewId ? "Đổi tên, nhân bản, dời, xoá view này" : undefined}
             >
               {view.type === "table" && <Icon name="table" className="size-3.5" label="Bảng" />}
               {view.name}
+              {view.id === activeViewId && (
+                <Icon
+                  name="chevron-down"
+                  className={`-mr-1 size-3 text-faint transition-transform duration-150 ${menuOpen ? "rotate-180" : ""}`}
+                />
+              )}
             </button>
           ),
         )}
         {linkedAfter.map(linkedTab)}
       </div>
+
+      {menuOpen && (
+        <div
+          role="menu"
+          aria-label={`Tuỳ chọn view ${current?.name ?? ""}`}
+          className="popover absolute top-full z-30 mt-1.5 w-52 p-1.5"
+          style={{ left: menuAt ?? 0 }}
+        >
+          {items.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              role="menuitem"
+              disabled={item.disabled}
+              onClick={item.run}
+              className={`menu-item ${item.danger ? "text-danger hover:text-danger [&_svg]:text-danger" : ""}`}
+            >
+              <Icon name={item.icon} />
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div ref={addRef} className="relative">
         <button
@@ -217,7 +278,10 @@ export function GalleryViewBar({
           aria-expanded={addOpen}
           aria-label="Tạo view mới"
           title="Tạo view mới"
-          onClick={() => setAddOpen((open) => !open)}
+          onClick={() => {
+            closeMenu();
+            setAddOpen((open) => !open);
+          }}
           className="btn btn-ghost btn-sm btn-icon text-muted"
         >
           <Icon name="plus" />
@@ -237,38 +301,6 @@ export function GalleryViewBar({
         )}
       </div>
 
-      <div ref={menuRef} className="relative">
-        <button
-          type="button"
-          disabled={pending}
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          aria-label="Tuỳ chọn view"
-          title="Tuỳ chọn view"
-          onClick={() => setMenuOpen((open) => !open)}
-          className="btn btn-ghost btn-sm btn-icon text-muted"
-        >
-          <Icon name="more" />
-        </button>
-        {menuOpen && (
-          <div role="menu" className="popover absolute top-full left-0 z-30 mt-1 w-52 p-1.5">
-            <p className="truncate px-3 pt-1 pb-1.5 text-[11px] font-medium text-faint">View “{current?.name}”</p>
-            {items.map((item) => (
-              <button
-                key={item.label}
-                type="button"
-                role="menuitem"
-                disabled={item.disabled}
-                onClick={item.run}
-                className={`menu-item ${item.danger ? "text-danger hover:text-danger [&_svg]:text-danger" : ""}`}
-              >
-                <Icon name={item.icon} />
-                {item.label}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
     </div>
   );
 }

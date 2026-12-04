@@ -1,6 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Icon } from "@/components/icons";
 import { confirmLeave } from "@/lib/unsaved-guard";
@@ -15,6 +24,9 @@ function cardHrefs(): string[] {
 }
 
 const pathOf = (href: string) => href.split("?")[0];
+
+/** How long the popup takes to leave (`animate-sink-out`), before history goes back. */
+const LEAVE_MS = 120;
 
 const noSubscription = () => () => {};
 
@@ -32,6 +44,15 @@ function neighbourSnapshot(pathname: string): string {
 
 type Neighbours = { prev: string | null; next: string | null; index: number; total: number };
 
+/**
+ * Where the item's own actions (Sửa, Mở trong Notion) go: the popup's top bar, beside its
+ * close button. `null` outside the popup, where the item keeps them above its body; inside,
+ * `slot` is null only until the bar mounts.
+ */
+const DetailActionsSlot = createContext<{ slot: HTMLElement | null } | null>(null);
+
+export const useDetailActionsSlot = () => useContext(DetailActionsSlot);
+
 function parseNeighbours(snapshot: string): Neighbours {
   return snapshot ? (JSON.parse(snapshot) as Neighbours) : { prev: null, next: null, index: -1, total: 0 };
 }
@@ -46,6 +67,7 @@ export function ItemDetailModal({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const dialogRef = useRef<HTMLElement>(null);
+  const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   // The grid behind is the store; re-read on every render, which each step causes anyway.
   // The snapshot is a string so an unchanged grid compares equal.
   const snapshot = useSyncExternalStore(
@@ -55,13 +77,19 @@ export function ItemDetailModal({ children }: { children: ReactNode }) {
   );
   const neighbours = parseNeighbours(snapshot);
 
-  const close = useCallback(() => {
-    if (confirmLeave()) router.back();
+  // Closing plays the popup's exit before history steps back; `leaving` holds that moment.
+  const [leaving, setLeaving] = useState(false);
+  const close = useCallback(async () => {
+    if (!(await confirmLeave())) return;
+    setLeaving(true);
+    window.setTimeout(() => router.back(), LEAVE_MS);
+    // Going back unmounts the popup. Should it ever not, it must not stay faded out.
+    window.setTimeout(() => setLeaving(false), 800);
   }, [router]);
 
   const go = useCallback(
-    (href: string | null) => {
-      if (!href || !confirmLeave()) return;
+    async (href: string | null) => {
+      if (!href || !(await confirmLeave())) return;
       router.replace(href, { scroll: false });
     },
     [router],
@@ -77,9 +105,20 @@ export function ItemDetailModal({ children }: { children: ReactNode }) {
       // Inside a field, Escape and the arrows belong to the field.
       const target = event.target;
       if (target instanceof Element && target.closest("input, textarea, select, [contenteditable=true]")) return;
-      if (event.key === "Escape") close();
-      else if (event.key === "ArrowLeft") go(neighbours.prev);
-      else if (event.key === "ArrowRight") go(neighbours.next);
+      // A dialog opened from the item (a button's form, a confirmation) owns the keyboard.
+      if (document.querySelectorAll("[aria-modal=true]").length > 1) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === "Escape") void close();
+      else if (event.key === "ArrowLeft") void go(neighbours.prev);
+      else if (event.key === "ArrowRight") void go(neighbours.next);
+      // E opens the item for editing, the way N adds one from the grid.
+      else if (event.key.toLowerCase() === "e") {
+        const edit = dialogRef.current?.querySelector<HTMLButtonElement>("[data-item-edit]");
+        if (edit) {
+          event.preventDefault();
+          edit.click();
+        }
+      }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -99,9 +138,11 @@ export function ItemDetailModal({ children }: { children: ReactNode }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex animate-fade-in items-start justify-center overflow-y-auto bg-scrim p-2 backdrop-blur-sm sm:items-center sm:p-8"
+      className={`fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-scrim p-2 backdrop-blur-sm sm:items-center sm:p-8 ${
+        leaving ? "animate-fade-out" : "animate-fade-in"
+      }`}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) close();
+        if (event.target === event.currentTarget) void close();
       }}
       role="presentation"
     >
@@ -110,7 +151,9 @@ export function ItemDetailModal({ children }: { children: ReactNode }) {
         tabIndex={-1}
         aria-label="Chi tiết item"
         aria-modal="true"
-        className="relative my-auto max-h-full w-full max-w-5xl animate-rise-in overflow-y-auto rounded-[1.75rem] bg-surface shadow-pop ring-1 ring-line outline-none sm:max-h-[calc(100dvh-4rem)]"
+        className={`relative my-auto max-h-full w-full max-w-5xl overflow-y-auto rounded-[1.75rem] bg-surface shadow-pop ring-1 ring-line outline-none sm:max-h-[calc(100dvh-4rem)] ${
+          leaving ? "animate-sink-out" : "animate-rise-in"
+        }`}
         role="dialog"
       >
         <div className="sticky top-0 z-20 flex items-center justify-end gap-1 bg-surface/90 px-3 py-3 backdrop-blur-md sm:px-4">
@@ -141,17 +184,23 @@ export function ItemDetailModal({ children }: { children: ReactNode }) {
               </button>
             </div>
           )}
+          <div ref={setActionsSlot} className="flex min-w-0 items-center gap-1" />
           <button
             aria-label="Đóng"
             title="Đóng (Esc)"
-            className="btn btn-secondary btn-sm btn-icon"
+            className="btn btn-secondary btn-sm btn-icon ml-2"
             onClick={close}
             type="button"
           >
             <Icon name="x" />
           </button>
         </div>
-        <div className="px-5 pt-1 pb-6 sm:px-9 sm:pb-9">{children}</div>
+        <DetailActionsSlot.Provider value={{ slot: actionsSlot }}>
+          {/* Keyed by the item: stepping with ‹ › swaps the body in rather than snapping it. */}
+          <div key={pathname} className="animate-swap-in px-5 pt-1 pb-6 sm:px-9 sm:pb-9">
+            {children}
+          </div>
+        </DetailActionsSlot.Provider>
       </section>
     </div>
   );

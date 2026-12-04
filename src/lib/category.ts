@@ -1,7 +1,11 @@
 import type { DataSourceObjectResponse, PageObjectResponse } from "@notionhq/client";
+import { categoryNames, plainTextValue } from "@/lib/property-text";
 
-/** Property types that can act as a category axis. */
-export const SELECT_AXIS_TYPES = ["select", "multi_select", "status"] as const;
+/**
+ * Property types that can act as a category axis. "category" and "color" are a native
+ * gallery's own: a pick from a Category table, and a colour — both already carry their names.
+ */
+export const SELECT_AXIS_TYPES = ["select", "multi_select", "status", "category", "color"] as const;
 export const AXIS_TYPES = [...SELECT_AXIS_TYPES, "relation"] as const;
 
 export type CategoryAxisRecord = {
@@ -39,6 +43,12 @@ export function valuesOnAxis(page: PageObjectResponse, notionPropertyId: string)
   if (property.type === "status") return property.status ? [property.status.name] : [];
   if (property.type === "multi_select") return property.multi_select.map((option) => option.name);
   if (property.type === "relation") return property.relation.map((item) => item.id);
+  const own = (property as { type: string }).type;
+  if (own === "category") return categoryNames(property);
+  if (own === "color") {
+    const label = plainTextValue(property);
+    return label ? [label] : [];
+  }
   return [];
 }
 
@@ -90,5 +100,5 @@ export function filterPagesByCategory(
 
 /** True when one item can sit in several categories at once, so totals may exceed the item count. */
 export function axisAllowsMultiple(sourceType: string): boolean {
-  return sourceType === "multi_select" || sourceType === "relation";
+  return sourceType === "multi_select" || sourceType === "relation" || sourceType === "category";
 }

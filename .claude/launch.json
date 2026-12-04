@@ -2,11 +2,23 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "hallery-old",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--prefix", "D:/Workspace/Hallery_old"],
+      "port": 3000,
+      "autoPort": true
+    },
+    {
       "name": "hallery-dev",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev"],
       "port": 3000,
       "autoPort": true
+    },
+    {
+      "name": "hallery-dev-attach",
+      "url": "http://localhost:3000",
+      "port": 3000
     },
     {
       "name": "hallery-prod",

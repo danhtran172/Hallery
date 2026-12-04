@@ -100,17 +100,10 @@ export const CARD_RATIOS: CardRatio[] = [
 ];
 
 /**
- * Card widths are fixed per kind rather than stretching to fill a column, so a gallery of
- * mixed layouts still lines up. The base is whatever one normal card is wide; the rest are
- * multiples of it.
+ * Which way a card faces: wide, extra wide, or tall. How wide each one is now follows the
+ * shape of its picture — see cardWidthFactor below.
  */
 export type CardKind = "ngang" | "extra" | "doc";
-
-export const CARD_WIDTH_FACTOR: Record<CardKind, number> = {
-  ngang: 1,
-  extra: 1.2,
-  doc: 0.75,
-};
 
 /**
  * Which kind a layout produces. A cover beside its text always reads wide; a cover above
@@ -132,6 +125,68 @@ export function cardKindOf(
 export function canExtend(arrangement: ArrangementId, orientation: CoverOrientation): boolean {
   return cardKindOf(arrangement, orientation, false) !== "doc";
 }
+
+/** A ratio as the editor writes it ("16:9") as width over height; 1 for anything unreadable. */
+export function ratioValue(ratio: string): number {
+  const [w, h] = ratio.split(/[:/]/).map((part) => Number(part.trim()));
+  return w > 0 && h > 0 ? w / h : 1;
+}
+
+/** How much narrower a card gets for a picture of each shape — see cardWidthFactor. */
+const SHAPE_EXPONENT = 0.4;
+const LANDSCAPE = 16 / 9;
+
+/**
+ * How wide a card is against a normal landscape card, from the shape of the picture above
+ * its text. A taller picture makes a narrower card — 1:1 ≈ 0.79, 3:4 ≈ 0.71, 9:16 ≈ 0.63 —
+ * so a row of portraits weighs about what a row of landscapes does instead of towering over
+ * it, and more of them fit across. Square-root-ish rather than proportional: a card still
+ * needs room for its text. Wide pictures and pictures beside the text keep the full width;
+ * "Extended" widens those by a fifth.
+ *
+ * The grid treats this as a target, not a fixed width: it fits as many cards of about this
+ * width as a row holds and stretches them to fill it, so rows end flush (globals.css).
+ */
+export function cardWidthFactor(
+  arrangement: ArrangementId,
+  orientation: CoverOrientation,
+  ratio: string,
+  extended: boolean,
+): number {
+  const spec = ARRANGEMENTS[arrangement];
+  const tall = spec.cover !== "none" && !spec.sideBySide && orientation !== "landscape";
+  if (!tall) return extended ? 1.2 : 1;
+  const value = orientation === "portrait" ? ratioValue(ratio) : 1;
+  const shaped = Math.pow(value / LANDSCAPE, SHAPE_EXPONENT);
+  return Math.round(Math.min(0.85, Math.max(0.55, shaped)) * 1000) / 1000;
+}
+
+/**
+ * The width a card really gets in a Gallery grid this wide — the same sum `.gallery-grid`
+ * does in CSS, for the card editor's preview: as many columns of about the target width as
+ * fit, then stretched to fill the row.
+ */
+export function gridCardWidth(contentWidth: number, cardsPerRow: number, factor: number): number {
+  const cap = contentWidth <= 379 ? 1 : contentWidth <= 619 ? 2 : contentWidth <= 859 ? 3 : contentWidth <= 1099 ? 4 : Infinity;
+  const cols = Math.min(cardsPerRow, cap);
+  const gap = contentWidth <= 619 ? 14 : 20;
+  const base = (contentWidth - (cols - 1) * gap) / cols;
+  const wanted = Math.min(base * factor, (contentWidth - gap) * cardRowShare(factor));
+  const target = Math.min(contentWidth, Math.max(136, wanted * GRID_FIT));
+  const count = Math.max(1, Math.floor((contentWidth + gap) / (target + gap)));
+  const width = (contentWidth - (count - 1) * gap) / count;
+  return Math.min(width, Math.max(136, base * factor * GRID_STRETCH_CAP));
+}
+
+/** The most of a row one card may take: half for a tall card, so a phone still shows two. */
+export function cardRowShare(factor: number): number {
+  return factor < 1 ? 0.5 : 1;
+}
+
+/** Mirrors `.gallery-grid`: a card may shrink to 90% of its target to fit one more in a row… */
+const GRID_FIT = 0.9;
+/** …and stretch to at most this much of it when a row has room to spare (one column on a phone). */
+const GRID_STRETCH_CAP = 1.45;
 
 export type CardLayout = {
   version: typeof CARD_LAYOUT_VERSION;

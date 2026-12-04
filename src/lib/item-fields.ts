@@ -8,6 +8,11 @@ import { parseGalleryConfig } from "@/lib/notion-cover";
 import { EDITABLE_PROPERTY_TYPES, READONLY_PROPERTY_TYPES } from "@/lib/notion-write";
 import { getTitlePropertyName } from "@/lib/notion-schema";
 import { halleryButtonValue } from "@/lib/page-properties";
+import { optionColorsOf } from "@/lib/pill-colors";
+import { parseCategoryRefConfig, type CategoryEntry } from "@/lib/category-ref";
+
+/** What a Category field's picker needs: every choice, one or several, and whether it is set up. */
+export type CategoryFieldData = { options: CategoryEntry[]; multiple: boolean; ready: boolean };
 
 export type FieldData = {
   propertyId: string;
@@ -17,10 +22,29 @@ export type FieldData = {
   editable: boolean;
   readonly: boolean;
   options?: string[];
+  /** Each option's colour by name, for the pills. */
+  optionColors?: Record<string, string>;
+  /** For a Category column of a native gallery. */
+  category?: CategoryFieldData;
   displayConfig: DisplayConfig;
   /** The value shown is a button's preset, not what the record holds now. */
   prefilled?: boolean;
 };
+
+/** True when a gallery's schema has a Category column — only then are its choices worth reading. */
+export function hasCategoryColumns(dataSource: DataSourceObjectResponse | null): boolean {
+  return Boolean(dataSource && Object.values(dataSource.properties).some((schema) => (schema.type as string) === "category"));
+}
+
+/** A Category column's picker data, from its schema and the choices read for it. */
+export function categoryFieldOf(
+  schema: { type: string; [key: string]: unknown } | undefined,
+  options: CategoryEntry[] | undefined,
+): CategoryFieldData | undefined {
+  if (schema?.type !== "category") return undefined;
+  const config = parseCategoryRefConfig(schema.category);
+  return { options: options ?? [], multiple: config.multiple, ready: Boolean(config.gallery_id) };
+}
 
 type FieldPropertyConfig = {
   notionPropertyId: string;
@@ -41,6 +65,8 @@ export function buildItemFields(
   page: PageObjectResponse,
   dataSource: DataSourceObjectResponse,
   propertyConfigs: FieldPropertyConfig[],
+  /** Each Category column's choices, by property id — see native-store's categoryOptionsOf. */
+  categoryOptions: Record<string, CategoryEntry[]> = {},
 ): { titleField: FieldData | null; fields: FieldData[] } {
   const titlePropertyName = getTitlePropertyName(dataSource.properties);
   const configsById = new Map(propertyConfigs.map((config) => [config.notionPropertyId, config]));
@@ -65,6 +91,8 @@ export function buildItemFields(
         editable: EDITABLE_PROPERTY_TYPES.has(value.type),
         readonly: READONLY_PROPERTY_TYPES.has(value.type),
         options,
+        optionColors: optionColorsOf(schema),
+        category: categoryFieldOf(schema as { type: string } | undefined, categoryOptions[value.id]),
         displayConfig: formatOf(value.id),
       };
     });

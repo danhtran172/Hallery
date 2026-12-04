@@ -43,11 +43,11 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
   const lists = await Promise.all([
     db.gallery.findMany({
       where: { deletedAt: null, ...owned },
-      select: { id: true, name: true, icon: true, parentGalleryId: true, sortOrder: true, autoAdded: true },
+      select: { id: true, name: true, icon: true, parentGalleryId: true, sortOrder: true, autoAdded: true, source: true },
     }),
     db.gallery.findMany({
       where: { deletedAt: { not: null }, ...owned },
-      select: { id: true, name: true },
+      select: { id: true, name: true, source: true },
       orderBy: { deletedAt: "desc" },
     }),
     db.workspace.findMany({ where: { ownerId: account.id }, select: { id: true, name: true }, orderBy: { createdAt: "asc" } }),

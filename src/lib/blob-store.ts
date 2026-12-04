@@ -17,36 +17,51 @@ const BUCKET = "covers";
 
 type Bucket = ReturnType<ReturnType<typeof createClient>["storage"]["from"]>;
 
-let bucket: Bucket | null | undefined;
-let bucketReady: Promise<void> | null = null;
+const buckets = new Map<string, Bucket | null>();
+const bucketsReady = new Map<string, Promise<void>>();
 
-function storage(): Bucket | null {
-  if (bucket === undefined) {
+/**
+ * A private bucket by name. "covers" is a cache, pruned to a byte budget; native galleries'
+ * own files live in another bucket (see native-files.ts) that nothing ever prunes.
+ */
+export function storageBucket(name: string = BUCKET): Bucket | null {
+  if (!buckets.has(name)) {
     const url = process.env.SUPABASE_URL;
     const key = process.env.SUPABASE_SECRET_KEY;
-    bucket = url && key
-      ? createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } }).storage.from(BUCKET)
-      : null;
+    buckets.set(
+      name,
+      url && key
+        ? createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } }).storage.from(name)
+        : null,
+    );
   }
-  return bucket;
+  return buckets.get(name) ?? null;
+}
+
+function storage(): Bucket | null {
+  return storageBucket(BUCKET);
 }
 
 /** Creates the bucket the first time a write finds it missing, once per instance. */
-function ensureBucket(): Promise<void> {
-  bucketReady ??= (async () => {
-    const url = process.env.SUPABASE_URL;
-    const key = process.env.SUPABASE_SECRET_KEY;
-    if (!url || !key) return;
-    const { error } = await createClient(url, key, { auth: { persistSession: false } }).storage.createBucket(BUCKET, {
-      public: false,
+export function ensureBucket(name: string = BUCKET): Promise<void> {
+  let ready = bucketsReady.get(name);
+  if (!ready) {
+    ready = (async () => {
+      const url = process.env.SUPABASE_URL;
+      const key = process.env.SUPABASE_SECRET_KEY;
+      if (!url || !key) return;
+      const { error } = await createClient(url, key, { auth: { persistSession: false } }).storage.createBucket(name, {
+        public: false,
+      });
+      // "already exists" is the outcome we wanted.
+      if (error && !/exist/i.test(error.message)) throw error;
+    })().catch((error) => {
+      bucketsReady.delete(name);
+      throw error;
     });
-    // "already exists" is the outcome we wanted.
-    if (error && !/exist/i.test(error.message)) throw error;
-  })().catch((error) => {
-    bucketReady = null;
-    throw error;
-  });
-  return bucketReady;
+    bucketsReady.set(name, ready);
+  }
+  return ready;
 }
 
 export function blobStoreEnabled(): boolean {

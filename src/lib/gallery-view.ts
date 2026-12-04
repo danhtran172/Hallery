@@ -5,7 +5,7 @@ import { parseGalleryQuery, type GalleryQuery } from "@/lib/gallery-query";
 import { parseViewType, type ViewType } from "@/lib/table-layout";
 
 /** The small, card-facing subset of the legacy gallery configuration that a View owns. */
-const VIEW_LAYOUT_KEYS = ["coverAspect", "coverRatio", "coverSource", "cardsPerRow", "card", "viewType", "table"] as const;
+const VIEW_LAYOUT_KEYS = ["coverAspect", "coverRatio", "coverSource", "cardsPerRow", "card", "viewType", "table", "preview"] as const;
 
 export type GalleryViewRecord = {
   id: string;

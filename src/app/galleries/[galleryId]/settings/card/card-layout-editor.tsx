@@ -19,10 +19,10 @@ import {
   MAX_OVERLAY_FIELDS,
   MAX_ROWS,
   TITLE_FIELD_ID,
-  CARD_WIDTH_FACTOR,
   arrangementsFor,
-  canExtend,
   cardKindOf,
+  cardWidthFactor,
+  gridCardWidth,
   isRoundCover,
   makeGrid,
   maxRowsBesideCover,
@@ -35,19 +35,11 @@ import {
   type CardField,
   type CardKind,
   type CardLayout,
-  type CoverOrientation,
   type FrameAlign,
   type Grid,
   type GridBox,
 } from "@/lib/card-layout";
-import {
-  CONTENT_IMAGE,
-  COVER_RATIOS,
-  MAX_DETAIL_WIDTH,
-  MIN_DETAIL_WIDTH,
-  PAGE_COVER,
-  PROPERTY_PREFIX,
-} from "@/lib/notion-cover";
+import { CONTENT_IMAGE, MAX_DETAIL_WIDTH, MIN_DETAIL_WIDTH, PAGE_COVER, PROPERTY_PREFIX } from "@/lib/notion-cover";
 import { parseDisplayConfig, type DisplayConfig } from "@/lib/display-config";
 import { parseNativeButton, type NativeButtonConfig } from "@/lib/native-button";
 import { halleryButtonValue, type PagePropertyValue } from "@/lib/page-properties";
@@ -60,14 +52,15 @@ import { ButtonEditorDialog, NewButtonButton } from "@/components/button-editor"
 import { FORM_FIELD_TYPES, type FormDefaults } from "@/lib/create-form";
 import { FormFieldPanel } from "./form-field-panel";
 import { saveCardLayout, type SaveCardLayoutState } from "./actions";
-import { ArrangementGlyph, RatioGlyph } from "./glyphs";
+import { ArrangementPicker, ShapePicker, type CoverShape } from "./cover-pickers";
 import { PropertyPanel, type PanelProperty } from "./property-panel";
 import { LayoutPanel } from "./layout-panel";
-import { Icon } from "@/components/icons";
-import { claimPopupTurn, usePopupTurn } from "@/lib/use-popup-turn";
+import { Icon, type IconName } from "@/components/icons";
+import { TYPE_WORDS } from "@/lib/type-words";
+import { useLeaveGuard } from "@/lib/use-leave-guard";
 
 export type EditableCardProperty = PanelProperty & { detailDisplayConfig: string };
-export type CoverShape = { aspect: CoverOrientation; ratio: string };
+export type { CoverShape };
 export type PreviewRecord = {
   pageId: string;
   title: string;
@@ -77,18 +70,11 @@ export type PreviewRecord = {
   coverUrls: Record<string, string | null>;
 };
 
-/**
- * The width a card of this kind gets on the Gallery, for a Gallery as wide as `contentWidth`.
- * Mirrors `.gallery-grid` in globals.css: the same column caps at the same container widths,
- * and the same gaps. The settings page sits in the same frame with the same padding as the
- * Gallery, so its width stands in for the Gallery's.
- */
-function galleryCardWidth(contentWidth: number, cardsPerRow: number, kind: CardKind): number {
-  const cap = contentWidth <= 619 ? 2 : contentWidth <= 859 ? 3 : contentWidth <= 1099 ? 4 : Infinity;
-  const cols = Math.min(cardsPerRow, cap);
-  const gap = contentWidth <= 619 ? 14 : 20;
-  const base = (contentWidth - (cols - 1) * gap) / cols;
-  return Math.min(contentWidth, base * CARD_WIDTH_FACTOR[kind]);
+
+/** "Ngang", "Dọc · 0,71×"…: what kind of card a layout makes, and how wide against a normal one. */
+function describeCardWidth(kind: CardKind, factor: number): string {
+  const name = kind === "doc" ? "Dọc" : kind === "extra" ? "Ngang rộng" : "Ngang";
+  return factor === 1 ? name : `${name} · ${factor.toLocaleString("vi-VN", { maximumFractionDigits: 2 })}× card ngang`;
 }
 
 /**
@@ -132,26 +118,6 @@ export type ViewMode = "gallery" | "detail" | "form";
 
 /** Roughly the popup the form opens in, so the preview is honest about its width. */
 const FORM_PREVIEW_WIDTH = 420;
-
-const ORIENTATIONS: { value: CoverOrientation; label: string }[] = [
-  { value: "landscape", label: "Ngang" },
-  { value: "portrait", label: "Dọc" },
-  { value: "square", label: "Đối xứng" },
-];
-
-/**
- * The symmetric family. Both are the same 1:1 frame, so they belong under one orientation
- * rather than competing with Ngang and Dọc — the choice between them is how it is drawn.
- */
-const SYMMETRIC_SHAPES: { value: CoverOrientation; label: string }[] = [
-  { value: "square", label: "Vuông" },
-  { value: "circle", label: "Tròn" },
-];
-
-/** True for either member of that family, so the one button covers both. */
-function isSymmetric(aspect: CoverOrientation): boolean {
-  return aspect === "square" || aspect === "circle";
-}
 
 export function CardLayoutEditor({
   galleryId,
@@ -328,24 +294,7 @@ export function CardLayoutEditor({
   if (justSaved && dirty) setJustSaved(false);
 
   // Leaving with unsaved changes asks first — tabs, the back link and closing the window.
-  useEffect(() => {
-    if (!dirty) return;
-    const onBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
-    const onClick = (event: MouseEvent) => {
-      const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
-      if (!anchor || anchor.getAttribute("target") === "_blank") return;
-      if (!window.confirm("Bố cục có thay đổi chưa lưu. Rời trang và bỏ các thay đổi đó?")) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    document.addEventListener("click", onClick, true);
-    return () => {
-      window.removeEventListener("beforeunload", onBeforeUnload);
-      document.removeEventListener("click", onClick, true);
-    };
-  }, [dirty]);
+  useLeaveGuard(dirty, "Bố cục card vừa chỉnh chưa được lưu và sẽ mất.");
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -356,6 +305,7 @@ export function CardLayoutEditor({
   const regions: string[] = [...spec.regions];
   const coverRatio = shape.ratio.replace(":", " / ");
   const cardKind = cardKindOf(layout.arrangement, shape.aspect, layout.extended);
+  const cardFactor = cardWidthFactor(layout.arrangement, shape.aspect, shape.ratio, layout.extended);
   const byId = useMemo(() => new Map(properties.map((p) => [p.notionPropertyId, p])), [properties]);
 
   // What each property is drawn with in the open view: this session's edits, else what is
@@ -391,8 +341,8 @@ export function CardLayoutEditor({
     : formMode
       ? FORM_PREVIEW_WIDTH
       : contentWidth
-        ? galleryCardWidth(contentWidth, cardsPerRow, cardKind)
-        : 340 * CARD_WIDTH_FACTOR[cardKind];
+        ? gridCardWidth(contentWidth, cardsPerRow, cardFactor)
+        : 340 * cardFactor;
 
   const placed = useMemo(() => {
     const ids = new Set<string>(layout.overlay.map((f) => f.id));
@@ -495,13 +445,50 @@ export function CardLayoutEditor({
   };
   const draggingLabel =
     dragging === TITLE_FIELD_ID ? "Tiêu đề" : dragging ? byId.get(dragging)?.notionPropertyName : null;
+  const selectedName = selected === TITLE_FIELD_ID ? "Tiêu đề" : (rawSelected?.notionPropertyName ?? null);
+
+  /** Where "+" on a tray chip puts a field: the first empty box, else the last box there is. */
+  const quickAdd = (id: string) => {
+    const boxes = regions.flatMap((regionId) => layout.regions[regionId]?.boxes.filter((box) => !box.mergedInto) ?? []);
+    const target = boxes.find((box) => box.fields.length === 0) ?? boxes.at(-1);
+    if (!target) return;
+    place(id, target.id);
+    selectProperty(id);
+  };
+
+  // Delete takes the selected field off the card, Escape lets go of it — unless typing.
+  const removeSelectedRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    removeSelectedRef.current = () => {
+      if (!selected || !placed.has(selected)) return;
+      place(selected, "tray");
+      setSelected(null);
+      setEditingLayout(true);
+    };
+  });
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest("input, textarea, select, [contenteditable=true], [role=dialog]")) return;
+      if (event.key === "Delete" || event.key === "Backspace") {
+        removeSelectedRef.current();
+      } else if (event.key === "Escape") {
+        setSelected(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   return (
     <form
       ref={formRef}
       action={formAction}
       onSubmit={() => setSubmitted(signature)}
-      className="flex flex-col gap-4 pb-20 lg:h-[calc(100dvh-12rem)] lg:min-h-[32rem] lg:flex-row lg:pb-2"
+      // Three columns only when the editor itself is wide enough for them (`@container` on
+      // the page). By the window's width instead, a 1024px window with the sidebar open laid
+      // them side by side in ~700px and left the preview a 12px sliver.
+      className="flex flex-col gap-4 pb-20 @4xl:h-[calc(100dvh-12rem)] @4xl:min-h-[32rem] @4xl:flex-row @4xl:pb-2"
     >
       <input type="hidden" name="layout" value={JSON.stringify(galleryLayout)} />
       <input type="hidden" name="detailLayout" value={JSON.stringify(detailLayout)} />
@@ -526,75 +513,51 @@ export function CardLayoutEditor({
         onDragEnd={handleDragEnd}
         onDragCancel={() => setDragging(null)}
       >
-        {/* 1 + 2 + 3 */}
-        <div className="flex w-full shrink-0 flex-col gap-3 lg:w-80">
+        {/* 1 + 2 + 3: what is arranged, the picture, the layout, the properties left */}
+        <div className="flex w-full shrink-0 flex-col gap-3 @4xl:w-80 @4xl:overflow-y-auto @4xl:pr-1">
           <ModeSwitch
             mode={mode}
             withoutCard={tableView}
-              onChange={(next) => {
-                setMode(next);
-                setSelected(null);
-                setEditingLayout(true);
+            onChange={(next) => {
+              setMode(next);
+              setSelected(null);
+              setEditingLayout(true);
             }}
           />
 
-          {detailMode && (
-            <DetailBar
-              width={detailWidth}
-              onWidth={setDetailWidth}
-              onSync={syncFromGalleryCard}
-            />
-          )}
+          {detailMode && <DetailBar width={detailWidth} onWidth={setDetailWidth} onSync={syncFromGalleryCard} />}
 
-          {formMode ? (
-            <CoverTargetSelect
-              value={formCoverTarget}
-              uploadProperties={uploadProperties}
-              onChange={setFormCoverTarget}
-            />
-          ) : (
-            <CoverSourceSelect
-              value={coverSource}
-              imageProperties={imageProperties}
-              onChange={setCoverSource}
-            />
-          )}
+          <EditorSection title="Ảnh" icon="image">
+            {formMode ? (
+              <CoverTargetSelect value={formCoverTarget} uploadProperties={uploadProperties} onChange={setFormCoverTarget} />
+            ) : (
+              <CoverSourceSelect value={coverSource} imageProperties={imageProperties} onChange={setCoverSource} />
+            )}
+            <ShapePicker shape={shape} onChange={changeShape} />
+          </EditorSection>
 
-          <div className="flex items-stretch gap-2">
-            <CoverShapeButton shape={shape} onChange={changeShape} />
-            <ArrangementButton
+          <EditorSection
+            title="Bố cục"
+            icon="layout"
+            aside={mode === "gallery" ? <span className="truncate text-[11px] text-faint">{describeCardWidth(cardKind, cardFactor)}</span> : null}
+          >
+            <ArrangementPicker
               value={layout.arrangement}
               orientation={shape.aspect}
+              ratio={shape.ratio}
               extended={layout.extended}
-              onChange={(arrangement, extended) => {
-                setArrangement(arrangement);
-                setLayout((c) => ({ ...c, extended }));
-              }}
+              onChange={(arrangement) => setArrangement(arrangement)}
+              onExtended={(extended) => setLayout((c) => ({ ...c, extended }))}
             />
-            <button
-              type="button"
-              aria-label="Chỉnh khung bố cục"
-              title="Chỉnh khung bố cục"
-              aria-pressed={editingLayout}
-              onClick={() => {
-                setEditingLayout(true);
-                setSelected(null);
-              }}
-              className={`flex w-10 shrink-0 items-center justify-center rounded-xl text-sm ring-1 transition-colors ${
-                editingLayout
-                  ? "bg-brand text-on-brand ring-brand"
-                  : "bg-surface text-muted ring-line-strong hover:text-ink"
-              }`}
-            >
-              <Icon name="grid" />
-            </button>
-          </div>
+          </EditorSection>
+
           <PropertyList
             entries={unplaced}
             search={search}
             onSearch={setSearch}
             selected={selected}
             onSelect={selectProperty}
+            onAdd={quickAdd}
             // A form only takes what Hallery can write, so it has no button group at all.
             buttonGroup={formMode ? undefined : <NewButtonButton galleryId={galleryId} onCreated={setButtonDialog} />}
           />
@@ -645,31 +608,87 @@ export function CardLayoutEditor({
                 shapeIsRound={isRoundCover(shape.aspect)}
               />
             </div>
-            <div className="flex items-center justify-between gap-3 border-t border-line bg-surface px-4 py-2 text-xs text-ink-soft">
-              <label className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line bg-surface px-3 py-1.5 text-xs text-ink-soft">
+              <label className="flex items-center gap-2 py-1">
                 <input
                   type="checkbox"
                   checked={recordPreview}
                   onChange={(event) => setRecordPreview(event.target.checked)}
+                  className="size-3.5 accent-brand"
                 />
                 Xem bằng dữ liệu thật
               </label>
-              <button
-                type="button"
-                onClick={pickRandomPreview}
-                disabled={!recordPreview || previewItems.length < 2}
-                className="rounded border border-line-strong px-2 py-1 text-[11px] font-medium text-ink-soft hover:border-stone-500 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Random
-              </button>
+              {recordPreview && previewItems.length > 0 && (
+                <div className="ml-auto flex min-w-0 items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewIndex((index) => (index - 1 + previewItems.length) % previewItems.length)}
+                    disabled={previewItems.length < 2}
+                    aria-label="Item trước"
+                    className="btn btn-ghost btn-sm btn-icon size-7"
+                  >
+                    <Icon name="chevron-left" />
+                  </button>
+                  <span className="max-w-48 truncate tabular-nums text-muted" title={previewItem?.title}>
+                    {previewIndex + 1}/{previewItems.length} · {previewItem?.title || "Không tên"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewIndex((index) => (index + 1) % previewItems.length)}
+                    disabled={previewItems.length < 2}
+                    aria-label="Item sau"
+                    className="btn btn-ghost btn-sm btn-icon size-7"
+                  >
+                    <Icon name="chevron-right" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={pickRandomPreview}
+                    disabled={previewItems.length < 2}
+                    aria-label="Item ngẫu nhiên"
+                    title="Item ngẫu nhiên"
+                    className="btn btn-ghost btn-sm btn-icon size-7"
+                  >
+                    <Icon name="shuffle" />
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
-          {state.error && <p className="text-sm text-red-600">{state.error}</p>}
+          {state.error && (
+            <p role="alert" className="rounded-xl bg-danger-soft px-3.5 py-2.5 text-sm text-danger">
+              {state.error}
+            </p>
+          )}
         </div>
 
-        {/* 5 */}
-        <div className="w-full shrink-0 lg:w-80">
+        {/* 5: the frame, or the field picked on the card */}
+        <div className="flex w-full shrink-0 flex-col gap-2 @4xl:w-80">
+          <div role="tablist" aria-label="Bảng chỉnh" className="segmented w-full">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={editingLayout}
+              onClick={() => setEditingLayout(true)}
+              className="flex-1 justify-center"
+            >
+              <Icon name="grid" className="size-3.5" />
+              Khung
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!editingLayout}
+              onClick={() => setEditingLayout(false)}
+              className="min-w-0 flex-1 justify-center"
+              title={selectedName ?? undefined}
+            >
+              <Icon name="sliders" className="size-3.5" />
+              <span className="truncate">{selectedName ?? (formMode ? "Field" : "Property")}</span>
+            </button>
+          </div>
+          <div className="min-h-0 flex-1">
           {formMode && !editingLayout ? (
             <FormFieldPanel
               key={`form:${selected ?? "none"}`}
@@ -710,6 +729,10 @@ export function CardLayoutEditor({
               }
             />
           )}
+          </div>
+          <p className="hidden px-1 text-[11px] text-faint @4xl:block">
+            Bấm một field trên card để chỉnh · <span className="kbd">Del</span> bỏ khỏi card · <span className="kbd">Esc</span> bỏ chọn
+          </p>
         </div>
 
         {buttonDialog && (
@@ -794,7 +817,7 @@ function DetailBar({
   onSync: () => void;
 }) {
   return (
-    <div className="flex flex-col gap-2 rounded-2xl border border-line bg-surface p-2">
+    <div className="flex flex-col gap-2 rounded-2xl bg-surface p-3 ring-1 ring-line">
       <label className="flex items-center gap-2 text-xs text-ink-soft">
         <span className="shrink-0">Rộng</span>
         <input
@@ -804,18 +827,39 @@ function DetailBar({
           step={20}
           value={width}
           onChange={(event) => onWidth(Number(event.target.value))}
-          className="min-w-0 flex-1 accent-emerald-600"
+          className="min-w-0 flex-1 accent-brand"
         />
         <span className="w-12 shrink-0 text-right font-mono text-[11px] text-muted">{width}px</span>
       </label>
-      <button
-        type="button"
-        onClick={onSync}
-        className="rounded-md border border-line-strong px-2 py-1.5 text-xs font-medium text-ink-soft hover:border-brand hover:text-brand-ink"
-      >
-        Sync từ gallery card
+      <button type="button" onClick={onSync} className="btn btn-secondary btn-sm">
+        <Icon name="copy" />
+        Lấy lại từ Gallery card
       </button>
     </div>
+  );
+}
+
+/** One labelled group of the left column: a heading, then its controls. */
+function EditorSection({
+  title,
+  icon,
+  aside,
+  children,
+}: {
+  title: string;
+  icon: IconName;
+  aside?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="flex flex-col gap-2.5 rounded-2xl bg-surface p-3 ring-1 ring-line">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <Icon name={icon} className="size-3.5 text-muted" />
+        <h3 className="text-[11px] font-semibold tracking-wide text-muted uppercase">{title}</h3>
+        {aside && <span className="ml-auto min-w-0">{aside}</span>}
+      </div>
+      {children}
+    </section>
   );
 }
 
@@ -834,13 +878,9 @@ function CoverSourceSelect({
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="flex items-center gap-2 rounded-xl border border-line bg-surface px-2.5 py-2 text-xs text-ink-soft">
-      <span className="shrink-0">Ảnh</span>
-      <select
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className="min-w-0 flex-1 rounded border border-line-strong px-1 py-1 text-xs outline-none focus:border-brand"
-      >
+    <label className="flex items-center gap-2 text-xs text-ink-soft">
+      <span className="w-14 shrink-0">Lấy từ</span>
+      <select value={value} onChange={(event) => onChange(event.target.value)} className="input input-sm min-w-0 flex-1 text-xs">
         <option value={PAGE_COVER}>Ảnh bìa của page</option>
         {imageProperties.map((name) => (
           <option key={name} value={`${PROPERTY_PREFIX}${name}`}>
@@ -870,13 +910,9 @@ function CoverTargetSelect({
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="flex items-center gap-2 rounded-xl border border-line bg-surface px-2.5 py-2 text-xs text-ink-soft">
-      <span className="shrink-0">Lưu ảnh vào</span>
-      <select
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className="min-w-0 flex-1 rounded border border-line-strong px-1 py-1 text-xs outline-none focus:border-brand"
-      >
+    <label className="flex items-center gap-2 text-xs text-ink-soft">
+      <span className="w-14 shrink-0">Lưu vào</span>
+      <select value={value} onChange={(event) => onChange(event.target.value)} className="input input-sm min-w-0 flex-1 text-xs">
         <option value={PAGE_COVER}>Ảnh bìa của page</option>
         <option value={CONTENT_IMAGE}>Nội dung page</option>
         {uploadProperties.map((name) => (
@@ -889,294 +925,6 @@ function CoverTargetSelect({
   );
 }
 
-/* ── 1: cover shape ──────────────────────────────────────────────────────── */
-
-function CoverShapeButton({ shape, onChange }: { shape: CoverShape; onChange: (value: CoverShape) => void }) {
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState(shape);
-  const [nudge, setNudge] = useState(0);
-  const ref = useRef<HTMLDivElement>(null);
-  // A choice not yet confirmed keeps the popup open and flashes OK, rather than being
-  // silently kept or lost. Only OK or Huỷ settle it.
-  const tryClose = () => {
-    if (draft.aspect !== shape.aspect || draft.ratio !== shape.ratio) {
-      setNudge((n) => n + 1);
-      return false;
-    }
-    setOpen(false);
-    return true;
-  };
-  usePopupTurn(ref, open, tryClose);
-
-  return (
-    <div ref={ref} className="relative flex-1">
-      <button
-        type="button"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => {
-          if (open) return void tryClose();
-          if (!claimPopupTurn()) return;
-          setDraft(shape);
-          setNudge(0);
-          setOpen(true);
-        }}
-        className={`flex h-24 w-full flex-col items-center justify-center gap-1 rounded-2xl border bg-surface p-1.5 ${
-          open ? "border-brand" : "border-line-strong hover:border-stone-500"
-        }`}
-      >
-        <RatioGlyph ratio={shape.ratio} selected round={shape.aspect === "circle"} />
-        <span className="font-mono text-[11px] text-ink-soft">
-          {shape.aspect === "circle" ? "Tròn" : shape.ratio}
-        </span>
-      </button>
-
-      {open && (
-        <div
-          role="dialog"
-          aria-label="Chiều ảnh"
-          className="absolute left-0 top-full z-30 mt-2 w-72 animate-pop-in rounded-2xl border border-line bg-surface p-3 shadow-pop"
-        >
-          <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted">Chiều ảnh</p>
-          <div className="mb-3 flex gap-1">
-            {ORIENTATIONS.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                aria-pressed={
-                  option.value === "square" ? isSymmetric(draft.aspect) : draft.aspect === option.value
-                }
-                onClick={() =>
-                  setDraft({
-                    // Staying within the symmetric family keeps whichever shape is already
-                    // chosen; arriving from elsewhere starts on the square.
-                    aspect: option.value === "square" && isSymmetric(draft.aspect) ? draft.aspect : option.value,
-                    ratio: COVER_RATIOS[option.value][0],
-                  })
-                }
-                className={`flex-1 rounded border px-2 py-1 text-xs ${
-                  (option.value === "square" ? isSymmetric(draft.aspect) : draft.aspect === option.value)
-                    ? "border-brand bg-brand-soft font-medium text-brand-ink"
-                    : "border-line-strong text-ink-soft hover:border-stone-500"
-                }`}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-          {isSymmetric(draft.aspect) ? (
-            <div className="grid grid-cols-2 gap-2">
-              {SYMMETRIC_SHAPES.map((option) => {
-                const selected = draft.aspect === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => setDraft({ aspect: option.value, ratio: "1:1" })}
-                    className={`flex flex-col items-center gap-1 rounded-md border p-2 ${
-                      selected ? "border-brand bg-brand-soft" : "border-line-strong hover:border-stone-500"
-                    }`}
-                  >
-                    <RatioGlyph ratio="1:1" selected={selected} round={option.value === "circle"} />
-                    <span className="text-[11px] text-ink-soft">{option.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-          <div className="grid grid-cols-3 gap-2">
-            {COVER_RATIOS[draft.aspect].map((ratio) => {
-              const selected = draft.ratio === ratio;
-              return (
-                <button
-                  key={ratio}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => setDraft({ ...draft, ratio })}
-                  className={`flex flex-col items-center gap-1 rounded-md border p-2 ${
-                    selected ? "border-brand bg-brand-soft" : "border-line-strong hover:border-stone-500"
-                  }`}
-                >
-                  <RatioGlyph ratio={ratio} selected={selected} />
-                  <span className="font-mono text-[11px] text-ink-soft">{ratio}</span>
-                </button>
-              );
-            })}
-          </div>
-          )}
-
-          <div className="mt-3 flex justify-end gap-2 border-t border-line pt-3">
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="rounded border border-line-strong px-2 py-1 text-xs text-ink-soft hover:border-stone-500"
-            >
-              Huỷ
-            </button>
-            <button
-              key={nudge}
-              type="button"
-              onClick={() => {
-                onChange(draft);
-                setOpen(false);
-              }}
-              className={`rounded bg-brand px-3 py-1 text-xs font-medium text-on-brand hover:bg-brand-hover ${
-                nudge ? "animate-nudge" : ""
-              }`}
-            >
-              OK
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* ── 2: layer 1 ──────────────────────────────────────────────────────────── */
-
-function ArrangementButton({
-  value,
-  orientation,
-  extended,
-  onChange,
-}: {
-  value: ArrangementId;
-  orientation: CoverOrientation;
-  extended: boolean;
-  onChange: (value: ArrangementId, extended: boolean) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [draftArrangement, setDraftArrangement] = useState(value);
-  const [draftExtended, setDraftExtended] = useState(extended);
-  const options = arrangementsFor(orientation);
-  const extendable = canExtend(draftArrangement, orientation);
-  const kind = cardKindOf(draftArrangement, orientation, draftExtended && extendable);
-
-  const [nudge, setNudge] = useState(0);
-  const ref = useRef<HTMLDivElement>(null);
-
-  const openPicker = () => {
-    if (!claimPopupTurn()) return;
-    setDraftArrangement(value);
-    setDraftExtended(extended);
-    setNudge(0);
-    setOpen(true);
-  };
-  // Same as the shape picker: an unconfirmed choice holds the popup open and flashes OK.
-  const tryClose = () => {
-    const savedExtended = canExtend(value, orientation) && extended;
-    if (draftArrangement !== value || (extendable && draftExtended) !== savedExtended) {
-      setNudge((n) => n + 1);
-      return false;
-    }
-    setOpen(false);
-    return true;
-  };
-  usePopupTurn(ref, open, tryClose);
-
-  return (
-    <div ref={ref} className="relative flex-1">
-      <button
-        type="button"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => (open ? tryClose() : openPicker())}
-        className={`flex h-24 w-full flex-col items-center justify-center gap-1 rounded-2xl border bg-surface p-1.5 ${
-          open ? "border-brand" : "border-line-strong hover:border-stone-500"
-        }`}
-      >
-        <ArrangementGlyph id={value} selected />
-        <span className="text-center text-[10px] leading-tight text-ink-soft">
-          {ARRANGEMENTS[value].label}
-        </span>
-      </button>
-
-      {open && (
-        <div
-          role="dialog"
-          aria-label="Bố cục ảnh"
-          className="absolute left-0 top-full z-30 mt-2 w-72 animate-pop-in rounded-2xl border border-line bg-surface p-3 shadow-pop"
-        >
-          <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted">Ảnh nằm ở đâu</p>
-          <div className="grid grid-cols-2 gap-2">
-            {options.map((id) => {
-              const selected = id === draftArrangement;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => setDraftArrangement(id)}
-                  className={`rounded-md border p-2 text-left ${
-                    selected ? "border-brand bg-brand-soft" : "border-line-strong hover:border-stone-500"
-                  }`}
-                >
-                  <ArrangementGlyph id={id} selected={selected} />
-                  <span className="mt-1.5 block text-[11px] leading-tight text-ink-soft">
-                    {ARRANGEMENTS[id].label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <label
-            className={`mt-3 flex items-start gap-2 text-xs ${
-              extendable ? "text-ink-soft" : "text-faint"
-            }`}
-          >
-            <input
-              type="checkbox"
-              checked={extendable && draftExtended}
-              disabled={!extendable}
-              onChange={(event) => setDraftExtended(event.target.checked)}
-              className="mt-0.5"
-            />
-            <span>
-              Extended width
-              <span className="block text-[10px]">
-                {extendable
-                  ? "Card rộng 120% so với card ngang thường."
-                  : "Chỉ áp dụng cho card ngang; bố cục này cho ra card dọc."}
-              </span>
-            </span>
-          </label>
-
-          <div className="mt-3 flex items-center justify-between border-t border-line pt-3">
-            <span className="text-[11px] text-muted">
-              Loại card: <b>{kind === "doc" ? "Dọc" : kind === "extra" ? "Extra ngang" : "Ngang"}</b>
-            </span>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                className="rounded border border-line-strong px-2 py-1 text-xs text-ink-soft hover:border-stone-500"
-              >
-                Huỷ
-              </button>
-              <button
-                key={nudge}
-                type="button"
-                onClick={() => {
-                  onChange(draftArrangement, extendable && draftExtended);
-                  setOpen(false);
-                }}
-                className={`rounded bg-brand px-3 py-1 text-xs font-medium text-on-brand hover:bg-brand-hover ${
-                  nudge ? "animate-nudge" : ""
-                }`}
-              >
-                OK
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 /* ── 3: property list ────────────────────────────────────────────────────── */
 
 export function PropertyList({
@@ -1185,6 +933,7 @@ export function PropertyList({
   onSearch,
   selected,
   onSelect,
+  onAdd,
   buttonGroup,
 }: {
   entries: { id: string; name: string; type: string }[];
@@ -1192,6 +941,8 @@ export function PropertyList({
   onSearch: (value: string) => void;
   selected: string | null;
   onSelect: (id: string) => void;
+  /** When set, each chip offers a "+" that puts it on the card without dragging. */
+  onAdd?: (id: string) => void;
   /** When set, buttons gather in a group at the bottom, headed by this (the "new button" control). */
   buttonGroup?: React.ReactNode;
 }) {
@@ -1205,32 +956,41 @@ export function PropertyList({
       type={entry.type}
       selected={selected === entry.id}
       onSelect={() => onSelect(entry.id)}
+      onAdd={onAdd ? () => onAdd(entry.id) : undefined}
     />
   );
 
   return (
     <div
       ref={setNodeRef}
-      className={`flex min-h-0 flex-1 flex-col rounded-2xl border bg-surface p-2 ${
-        isOver ? "border-emerald-500 bg-brand-soft" : "border-line"
+      className={`flex min-h-64 flex-1 flex-col rounded-2xl bg-surface p-2.5 ring-1 transition-colors ${
+        isOver ? "bg-brand-soft ring-brand" : "ring-line"
       }`}
     >
+      <div className="mb-1 flex items-center justify-between gap-2 px-0.5">
+        <span className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-muted uppercase">
+          <Icon name="layers" className="size-3.5" />
+          Chưa có trên card
+        </span>
+        <span className="text-[11px] text-faint tabular-nums">{entries.length}</span>
+      </div>
       <div className="relative mb-2">
+        <Icon name="search" className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
         <input
           type="search"
           value={search}
           onChange={(event) => onSearch(event.target.value)}
           placeholder={buttonGroup ? PROPERTY_SEARCH_PLACEHOLDER : "Tìm property"}
-          className="w-full rounded-md border border-line-strong py-1.5 pl-2 pr-7 text-xs outline-none focus:border-brand"
+          aria-label="Tìm property"
+          className="input input-sm pl-8 text-xs"
         />
-        <span aria-hidden className="pointer-events-none absolute right-2 top-1.5 text-faint">
-          ⌕
-        </span>
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
         {values.length === 0 && (buttons.length === 0 || !buttonGroup) && (
-          <p className="px-1 py-2 text-[11px] text-faint">Không còn property nào.</p>
+          <p className="px-1 py-2 text-[11px] text-faint">
+            {search ? "Không có property nào khớp." : "Mọi property đã ở trên card. Kéo một field ra khỏi card để bỏ."}
+          </p>
         )}
         {values.map(chip)}
         {!buttonGroup && buttons.map(chip)}
@@ -1254,30 +1014,48 @@ function TrayChip({
   type,
   selected,
   onSelect,
+  onAdd,
 }: {
   id: string;
   name: string;
   type: string;
   selected: boolean;
   onSelect: () => void;
+  onAdd?: () => void;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: `field:${id}` });
 
   return (
-    <button
-      ref={setNodeRef}
-      {...listeners}
-      {...attributes}
-      type="button"
-      onClick={onSelect}
-      className={`flex w-full cursor-grab items-center gap-1.5 rounded border px-1.5 py-1 text-left text-xs active:cursor-grabbing ${
-        selected ? "border-brand bg-brand-soft" : "border-line hover:border-stone-400"
+    <div
+      className={`group/chip flex w-full items-center rounded-lg ring-1 transition-colors ${
+        selected ? "bg-brand-soft ring-brand" : "bg-surface ring-line hover:ring-line-strong"
       } ${isDragging ? "opacity-40" : ""}`}
     >
-      <span className="text-faint">⠿</span>
-      <span className={`min-w-0 flex-1 truncate ${id === TITLE_FIELD_ID ? "font-semibold" : ""}`}>{name}</span>
-      <span className="shrink-0 font-mono text-[10px] text-faint">{type}</span>
-    </button>
+      <button
+        ref={setNodeRef}
+        {...listeners}
+        {...attributes}
+        type="button"
+        onClick={onSelect}
+        title="Kéo vào card, hoặc bấm để xem cấu hình"
+        className="flex min-w-0 flex-1 cursor-grab items-center gap-1.5 py-1.5 pr-1 pl-1.5 text-left text-xs active:cursor-grabbing"
+      >
+        <Icon name="grip" className="size-3.5 shrink-0 text-faint" />
+        <span className={`min-w-0 flex-1 truncate text-ink-soft ${id === TITLE_FIELD_ID ? "font-semibold text-ink" : ""}`}>{name}</span>
+        <span className="shrink-0 rounded bg-subtle px-1 py-px text-[10px] text-muted">{TYPE_WORDS[type] ?? type}</span>
+      </button>
+      {onAdd && (
+        <button
+          type="button"
+          onClick={onAdd}
+          aria-label={`Thêm ${name} vào card`}
+          title="Thêm vào card"
+          className="mr-1 grid size-6 shrink-0 place-items-center rounded-md text-muted opacity-60 transition-opacity hover:bg-subtle hover:text-brand-ink group-hover/chip:opacity-100 focus-visible:opacity-100"
+        >
+          <Icon name="plus" className="size-3.5" />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -1324,7 +1102,7 @@ export function CardCanvas(props: CanvasProps) {
   const regions: string[] = [...spec.regions];
   const [frameRef, available] = useContentWidth<HTMLDivElement>();
 
-  const width = widthOverride ?? 340 * CARD_WIDTH_FACTOR[cardKind];
+  const width = widthOverride ?? (cardKind === "doc" ? 255 : cardKind === "extra" ? 408 : 340);
   const scale = available ? Math.min(1, available / width) : 1;
 
   const cover = spec.cover === "none" ? null : (
@@ -1457,7 +1235,7 @@ function BoxSlot({
       }}
       // An outline, not a border: the box outline must not push the card's content around.
       className={`relative min-w-0 rounded-md outline-1 -outline-offset-1 outline-dashed ${
-        isOver ? "bg-brand-soft outline-emerald-500" : absorbed ? "outline-line" : "outline-line-strong"
+        isOver ? "bg-brand-soft outline-brand" : absorbed ? "outline-line" : "outline-line-strong"
       }`}
     >
       {box.fields.length === 0 ? (
@@ -1481,7 +1259,7 @@ function OverlayZone(props: CanvasProps) {
         empty
           ? ""
           : "bg-gradient-to-t from-black/75 via-black/40 to-transparent [&_dd]:text-white [&_dt]:!text-white/60 [&_p]:!text-white"
-      } ${isOver ? "ring-2 ring-emerald-400 ring-inset" : ""}`}
+      } ${isOver ? "ring-2 ring-brand ring-inset" : ""}`}
     >
       {empty ? (
         <span className="rounded bg-black/45 px-1.5 py-0.5 text-[10px] text-white/80">
@@ -1560,7 +1338,7 @@ function FieldChip({
         selected
           ? "outline-2 outline-offset-1 outline-brand"
           : isOver
-            ? "outline-2 outline-offset-1 outline-emerald-500"
+            ? "outline-2 outline-offset-1 outline-brand"
             : "hover:outline-1 hover:outline-offset-1 hover:outline-line-strong"
       } ${isDragging ? "opacity-40" : ""}`}
     >

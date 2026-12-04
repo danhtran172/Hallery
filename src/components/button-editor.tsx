@@ -8,6 +8,7 @@ import { ButtonFormDesigner } from "@/components/button-form-designer";
 import { Icon, type IconName } from "@/components/icons";
 import { TITLE_FIELD_ID, type CardLayout } from "@/lib/card-layout";
 import { useDismiss } from "@/lib/use-dismiss";
+import { confirmDialog, confirmDiscard } from "@/components/confirm-dialog";
 import {
   createHalleryButton,
   deleteHalleryButton,
@@ -213,8 +214,14 @@ export function ButtonEditor({
     });
   }
 
-  function remove() {
-    if (!window.confirm(`Xoá nút “${shownLabel}”? Nút sẽ biến khỏi mọi card và Card Detail.`)) return;
+  async function remove() {
+    const sure = await confirmDialog({
+      title: `Xoá nút “${shownLabel}”?`,
+      body: "Nút sẽ biến khỏi mọi card và Card Detail.",
+      confirm: "Xoá nút",
+      danger: true,
+    });
+    if (!sure) return;
     startTransition(async () => {
       const result = await deleteHalleryButton(galleryId, propertyId);
       if (result.error) {
@@ -231,7 +238,6 @@ export function ButtonEditor({
       <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-dashed border-line-strong px-4 py-3">
         <span className="text-xs text-faint">Xem trước</span>
         <ButtonFace label={shownLabel} icon={icon.trim() || undefined} color={color} />
-        <ButtonFace label={shownLabel} icon={icon.trim() || undefined} color={color} compact />
         {asks && (
           <button type="button" onClick={() => setPreviewing(true)} className="btn btn-ghost btn-sm ml-auto">
             Xem hộp hỏi lại
@@ -996,9 +1002,9 @@ export function ButtonEditorDialog({
     latestClose.current = onClose;
   });
 
-  const requestClose = () => {
+  const requestClose = async () => {
     const dirty = panelRef.current?.querySelector("[data-dirty]");
-    if (dirty && !window.confirm("Bỏ các thay đổi chưa lưu của nút này?")) return;
+    if (dirty && !(await confirmDiscard("Những gì vừa chỉnh cho nút này sẽ mất."))) return;
     latestClose.current();
   };
   const requestCloseRef = useRef(requestClose);

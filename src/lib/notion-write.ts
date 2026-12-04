@@ -1,6 +1,10 @@
 import type { PageObjectResponse } from "@notionhq/client";
+import { colorFromText, colorToText, parseColorValue } from "@/lib/color-value";
 
-/** Property types Hallery can write back to Notion (plain values, no rich formatting). */
+/**
+ * Property types Hallery can write (plain values, no rich formatting). The last two are
+ * Hallery's own and only exist on native galleries; Notion never sees them.
+ */
 export const EDITABLE_PROPERTY_TYPES = new Set([
   "title",
   "rich_text",
@@ -13,9 +17,11 @@ export const EDITABLE_PROPERTY_TYPES = new Set([
   "select",
   "multi_select",
   "status",
+  "color",
+  "category",
 ]);
 
-/** Notion-enforced read-only: no workaround exists, ever (see blueprint A.2). */
+/** Notion-enforced read-only: no workaround exists, ever (see blueprint A.2). Plus Hallery's auto key. */
 export const READONLY_PROPERTY_TYPES = new Set([
   "formula",
   "rollup",
@@ -27,6 +33,7 @@ export const READONLY_PROPERTY_TYPES = new Set([
   "button",
   "verification",
   "place",
+  "key",
 ]);
 
 /** Suffix of the companion input carrying a date's end, next to the start's field name. */
@@ -97,6 +104,17 @@ export function buildPropertyUpdate(
       const names = formData.getAll(fieldName).map((v) => String(v).trim()).filter(Boolean);
       return { multi_select: [...new Set(names)].map((name) => ({ name })) };
     }
+    case "color": {
+      const text = String(formData.get(fieldName) ?? "").trim();
+      if (text === "") return { color: null };
+      const color = colorFromText(text);
+      return color ? { color } : null;
+    }
+    case "category": {
+      // One hidden input per chosen category id, as a multi-select sends one per name.
+      const ids = formData.getAll(fieldName).flatMap((v) => String(v).split(",")).map((v) => v.trim()).filter(Boolean);
+      return { category: [...new Set(ids)].map((id) => ({ id })) };
+    }
     default:
       return null;
   }
@@ -121,6 +139,13 @@ function sameInstant(a: string | null | undefined, b: string | null | undefined)
  */
 export function isUnchangedValue(update: NotionPropertyUpdate, current: PropertyValue | undefined): boolean {
   if (!current) return false;
+  // Hallery's own kinds are outside Notion's types.
+  const own = current as unknown as { type: string; color?: unknown; category?: { id: string }[] };
+  if (own.type === "color") return colorToText(parseColorValue(update.color)) === colorToText(parseColorValue(own.color));
+  if (own.type === "category") {
+    const next = ((update.category as { id: string }[]) ?? []).map((entry) => entry.id).join(",");
+    return next === (own.category ?? []).map((entry) => entry.id).join(",");
+  }
   switch (current.type) {
     case "title":
     case "rich_text": {

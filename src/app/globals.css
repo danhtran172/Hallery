@@ -52,10 +52,24 @@
   --shadow-pop: 0 4px 12px -2px rgb(24 22 19 / 0.08), 0 18px 48px -12px rgb(24 22 19 / 0.22);
   --shadow-sheet: 0 1px 3px rgb(24 22 19 / 0.04), 0 8px 30px -12px rgb(24 22 19 / 0.08);
 
+  /* One curve for things arriving (fast, then settling) and one for things leaving. */
+  --ease-arrive: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-leave: cubic-bezier(0.4, 0, 1, 1);
+
   --animate-pop-in: hallery-pop-in 140ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
   --animate-fade-in: hallery-fade-in 160ms ease-out both;
-  --animate-rise-in: hallery-rise-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-rise-in: hallery-rise-in 220ms var(--ease-arrive) both;
   --animate-nudge: hallery-nudge 280ms ease-in-out 3;
+  /* Leaving: quicker than arriving, so closing never feels like waiting. */
+  --animate-fade-out: hallery-fade-out 130ms var(--ease-leave) both;
+  --animate-sink-out: hallery-sink-out 130ms var(--ease-leave) both;
+  /* The phone drawer comes from the edge it lives on. */
+  --animate-slide-in-left: hallery-slide-in-left 240ms var(--ease-arrive) both;
+  --animate-slide-out-left: hallery-slide-out-left 160ms var(--ease-leave) both;
+  /* A page's content settling in after a navigation; `backwards` so nothing is held after. */
+  --animate-page-in: hallery-page-in 280ms var(--ease-arrive) backwards;
+  /* Content swapped in place — the next item in the popup, a settings panel. */
+  --animate-swap-in: hallery-swap-in 200ms var(--ease-arrive) backwards;
 }
 
 /* ── Accent presets ─────────────────────────────────────────────────────────── */
@@ -131,6 +145,12 @@
     0 18px 48px -12px light-dark(rgb(24 22 19 / 0.22), rgb(0 0 0 / 0.7));
   --shadow-sheet: 0 1px 3px light-dark(rgb(24 22 19 / 0.04), rgb(0 0 0 / 0.4)),
     0 8px 30px -12px light-dark(rgb(24 22 19 / 0.08), rgb(0 0 0 / 0.3));
+  /* .btn-pill at rest, hovered and pressed. */
+  --shadow-key: inset 0 1px 0 light-dark(rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.08)),
+    0 1px 0 light-dark(rgb(24 22 19 / 0.1), rgb(0 0 0 / 0.5)), 0 1px 3px light-dark(rgb(24 22 19 / 0.12), rgb(0 0 0 / 0.4));
+  --shadow-key-hover: inset 0 1px 0 light-dark(rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.08)),
+    0 2px 0 light-dark(rgb(24 22 19 / 0.08), rgb(0 0 0 / 0.45)), 0 3px 6px light-dark(rgb(24 22 19 / 0.14), rgb(0 0 0 / 0.5));
+  --shadow-key-pressed: inset 0 1px 2px light-dark(rgb(24 22 19 / 0.2), rgb(0 0 0 / 0.55));
 
   /*
    * Palette steps still used directly — Notion's colour names on select chips, the card
@@ -267,6 +287,17 @@ h3 {
   .btn-active {
     @apply bg-brand-soft text-brand-ink ring-brand-line hover:bg-brand-soft hover:text-brand-ink;
   }
+  /* A Notion button property: as tall as a select pill so it sits level with one, but raised
+     — a lit top edge over a drop shadow — lifting on hover and sinking when pressed. */
+  .btn-pill {
+    @apply h-5 gap-1 px-2.5 text-xs shadow-[var(--shadow-key)];
+    @apply transition-[background-color,color,box-shadow,translate,scale];
+    @apply hover:-translate-y-px hover:shadow-[var(--shadow-key-hover)];
+    @apply active:translate-y-0 active:shadow-[var(--shadow-key-pressed)];
+  }
+  .btn-pill svg {
+    @apply size-3;
+  }
 
   /* Pill tabs on a track — view tabs, settings sections. */
   .segmented {
@@ -274,7 +305,7 @@ h3 {
     scrollbar-width: none;
   }
   .segmented > * {
-    @apply inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium whitespace-nowrap text-muted transition-colors hover:text-ink;
+    @apply inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium whitespace-nowrap text-muted transition-[background-color,color,box-shadow] duration-200 hover:text-ink;
   }
   .segmented > [aria-selected="true"],
   .segmented > [aria-pressed="true"],
@@ -353,6 +384,17 @@ h3 {
   }
   .g-pic {
     @apply relative overflow-hidden;
+  }
+  /* The hover preview: fixed beside its card, never in the pointer's way. */
+  .card-preview {
+    @apply pointer-events-none fixed z-50 max-h-[calc(100vh-1rem)] overflow-hidden rounded-2xl bg-surface shadow-pop ring-1 ring-line;
+    animation: card-preview-in 140ms ease-out;
+  }
+  @keyframes card-preview-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
   }
   .g-card-link {
     @apply absolute inset-0 z-10 rounded-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand;
@@ -506,11 +548,32 @@ h3 {
 .gallery-area {
   container-type: inline-size;
 }
+/*
+ * Cards sized by the shape of their picture (`--card-factor`, lib/card-layout's
+ * cardWidthFactor): the grid fits as many columns of about that width as the row holds —
+ * shrinking a card to 90% of it to fit one more — and stretches them so every row ends
+ * flush. 100cqw is the gallery's own width, so the sum reads the same inside a card.
+ */
 .gallery-grid {
   --gap: 1.25rem;
   --cols: var(--cards-per-row, 4);
-  --card-base: calc((100% - (var(--cols) - 1) * var(--gap)) / var(--cols));
+  --card-base: calc((100cqw - (var(--cols) - 1) * var(--gap)) / var(--cols));
+  /* A tall card never takes more than half a row (`--card-cap: 0.5`), so a phone still
+     shows two portraits side by side where it shows one landscape. */
+  --card-target: max(
+    8.5rem,
+    min(calc(var(--card-base) * var(--card-factor, 1)), calc((100cqw - var(--gap)) * var(--card-cap, 1)))
+  );
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--card-target) * 0.9)), 1fr));
+  align-items: start;
+  justify-items: center;
   gap: var(--gap);
+}
+.gallery-grid > .g-card {
+  width: 100%;
+  /* One column on a phone would otherwise blow a portrait card up to the full screen. */
+  max-width: calc(var(--card-target) * 1.45);
 }
 @container (max-width: 1099px) {
   .gallery-grid {
@@ -562,6 +625,175 @@ h3 {
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+@keyframes hallery-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes hallery-sink-out {
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+}
+
+@keyframes hallery-slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+}
+
+@keyframes hallery-slide-out-left {
+  to {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+}
+
+@keyframes hallery-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes hallery-swap-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes hallery-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+}
+
+@keyframes hallery-pop-out {
+  to {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+/* The hairline at the top of the window while a page loads (components/nav-progress):
+   it creeps while waiting, then fills and fades the moment the page is there. */
+.nav-progress[data-phase="loading"] {
+  animation: hallery-progress 9s cubic-bezier(0.1, 0.7, 0.1, 1) both;
+}
+.nav-progress[data-phase="done"] {
+  animation: hallery-progress-done 300ms ease-out both;
+}
+@keyframes hallery-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(0.88);
+  }
+}
+@keyframes hallery-progress-done {
+  from {
+    transform: scaleX(0.88);
+  }
+  45% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 0;
+  }
+}
+
+@keyframes hallery-toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+}
+
+/*
+ * Cards arrive one after another rather than all at once. Only a card being mounted runs
+ * this, so a search or a save that keeps a card on screen leaves it still; the first dozen
+ * are staggered and the rest follow together. `backwards`, not `both`: a held end state
+ * would pin `transform` and cancel the hover lift.
+ */
+.gallery-grid .g-card {
+  animation: hallery-card-in 320ms var(--ease-arrive) backwards;
+}
+.gallery-grid > .g-card:nth-child(2) {
+  animation-delay: 25ms;
+}
+.gallery-grid > .g-card:nth-child(3) {
+  animation-delay: 50ms;
+}
+.gallery-grid > .g-card:nth-child(4) {
+  animation-delay: 75ms;
+}
+.gallery-grid > .g-card:nth-child(5) {
+  animation-delay: 100ms;
+}
+.gallery-grid > .g-card:nth-child(6) {
+  animation-delay: 125ms;
+}
+.gallery-grid > .g-card:nth-child(7) {
+  animation-delay: 150ms;
+}
+.gallery-grid > .g-card:nth-child(8) {
+  animation-delay: 175ms;
+}
+.gallery-grid > .g-card:nth-child(n + 9):nth-child(-n + 16) {
+  animation-delay: 200ms;
+}
+.g-table .g-tr {
+  animation: hallery-fade-in 220ms ease-out backwards;
+}
+/* The same arrival for any short list — dashboard tiles, the welcome steps — with the
+   position given as `--i`. Capped, so the tenth item does not wait half a second. */
+.stagger-in {
+  animation: hallery-card-in 340ms var(--ease-arrive) backwards;
+  animation-delay: calc(min(var(--i, 0), 8) * 45ms);
+}
+
+/*
+ * The Gallery's bar of views and filters steps out of the way while the reader scrolls down
+ * through cards and comes back the moment they scroll up, reach for it, or use it
+ * (components/auto-hide-bar). `translate`, not `transform`, and only while hidden: at rest
+ * the bar must not become the containing block of the menus hanging from it.
+ */
+.auto-hide-bar {
+  transition: translate 240ms var(--ease-arrive), opacity 180ms ease-out;
+}
+@media (min-width: 768px) {
+  .auto-hide-bar[data-hidden="true"] {
+    translate: 0 -110%;
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+/* A control that only matters while its row is pointed at or focused (touch always shows it). */
+.reveal-on-row {
+  opacity: 0;
+  transition: opacity 140ms ease-out;
+}
+.reveal-row:hover .reveal-on-row,
+.reveal-row:focus-within .reveal-on-row,
+.reveal-on-row:focus-visible,
+.reveal-on-row[aria-expanded="true"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  .reveal-on-row {
+    opacity: 1;
   }
 }
 

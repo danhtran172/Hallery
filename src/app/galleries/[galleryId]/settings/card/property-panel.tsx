@@ -4,6 +4,7 @@ import type { DisplayConfig } from "@/lib/display-config";
 import { configTypeOf, isConfigStranded } from "@/lib/property-kind";
 import { TITLE_FIELD_ID } from "@/lib/card-layout";
 import { AFFIX_TYPES, KIND_OPTIONS, allowsAffix } from "@/lib/display-kinds";
+import { typeWord } from "@/lib/type-words";
 
 export type PanelProperty = {
   notionPropertyId: string;
@@ -69,15 +70,12 @@ export function PropertyPanel({
     <Frame title="Cấu hình property">
       <div className="mb-3">
         <p className="truncate text-sm font-medium text-ink">{property.notionPropertyName}</p>
-        <p className="font-mono text-[11px] text-faint">
-          {property.notionPropertyType}
-          {property.resolvedType ? ` → ${property.resolvedType}` : ""}
-        </p>
+        <p className="text-[11px] text-faint">{typeWord(property.notionPropertyType, property.resolvedType)}</p>
       </div>
 
       <Section label="Tên hiển thị">
         <label className="mb-2 flex items-center gap-2 text-xs text-ink-soft">
-          <input type="checkbox" checked={showLabel} onChange={onToggleLabel} />
+          <input type="checkbox" checked={showLabel} onChange={onToggleLabel} className="size-3.5 accent-brand" />
           Hiện tên trên card
         </label>
         <input
@@ -85,7 +83,7 @@ export function PropertyPanel({
           value={config.nameOverride ?? ""}
           onChange={(event) => update({ nameOverride: event.target.value })}
           placeholder={property.notionPropertyName}
-          className="w-full rounded-md border border-line-strong px-2 py-1.5 text-xs outline-none focus:border-brand"
+          className="input input-sm text-xs"
         />
         <p className="mt-1 text-[11px] text-faint">
           Chỉ đổi trong Hallery — tên trong Notion giữ nguyên. Để trống để dùng tên gốc.
@@ -121,12 +119,20 @@ export function PropertyPanel({
         <Section label="Kiểu hiển thị">
           <div className="flex flex-col gap-1">
             {kinds.map((option) => (
-              <label key={option.value} className="flex items-center gap-2 text-xs text-ink-soft">
+              <label
+                key={option.value}
+                className={`flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs ring-1 transition-colors ${
+                  (config.kind ?? kinds[0].value) === option.value
+                    ? "bg-brand-soft text-brand-ink ring-brand"
+                    : "text-ink-soft ring-line hover:ring-line-strong"
+                }`}
+              >
                 <input
                   type="radio"
                   name="kind"
                   checked={(config.kind ?? kinds[0].value) === option.value}
                   onChange={() => update({ kind: option.value })}
+                  className="accent-brand"
                 />
                 {option.label}
               </label>
@@ -139,7 +145,7 @@ export function PropertyPanel({
               max={10}
               value={config.max ?? 5}
               onChange={(event) => update({ max: Number(event.target.value) || 5 })}
-              className="mt-2 w-20 rounded-md border border-line-strong px-2 py-1 text-xs outline-none focus:border-brand"
+              className="input input-sm mt-2 w-20 text-xs"
             />
           )}
           {config.kind === "button" && (
@@ -148,7 +154,7 @@ export function PropertyPanel({
               value={config.label ?? ""}
               onChange={(event) => update({ label: event.target.value })}
               placeholder="Chữ trên nút"
-              className="mt-2 w-full rounded-md border border-line-strong px-2 py-1.5 text-xs outline-none focus:border-brand"
+              className="input input-sm mt-2 text-xs"
             />
           )}
         </Section>
@@ -162,14 +168,14 @@ export function PropertyPanel({
               value={config.prefix ?? ""}
               onChange={(event) => update({ prefix: event.target.value })}
               placeholder="Trước"
-              className="min-w-0 flex-1 rounded-md border border-line-strong px-2 py-1.5 text-xs outline-none focus:border-brand"
+              className="input input-sm min-w-0 flex-1 text-xs"
             />
             <input
               type="text"
               value={config.suffix ?? ""}
               onChange={(event) => update({ suffix: event.target.value })}
               placeholder="Sau"
-              className="min-w-0 flex-1 rounded-md border border-line-strong px-2 py-1.5 text-xs outline-none focus:border-brand"
+              className="input input-sm min-w-0 flex-1 text-xs"
             />
           </div>
         </Section>

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useLeaveGuard } from "@/lib/use-leave-guard";
 import type { PageObjectResponse } from "@notionhq/client";
 import {
   DndContext,
@@ -124,24 +125,7 @@ export function TableColumnsEditor({
   if (justSaved && dirty) setJustSaved(false);
 
   // Leaving with unsaved changes asks first, as the card editor does.
-  useEffect(() => {
-    if (!dirty) return;
-    const onBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
-    const onClick = (event: MouseEvent) => {
-      const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
-      if (!anchor || anchor.getAttribute("target") === "_blank") return;
-      if (!window.confirm("Cột bảng có thay đổi chưa lưu. Rời trang và bỏ các thay đổi đó?")) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    document.addEventListener("click", onClick, true);
-    return () => {
-      window.removeEventListener("beforeunload", onBeforeUnload);
-      document.removeEventListener("click", onClick, true);
-    };
-  }, [dirty]);
+  useLeaveGuard(dirty, "Cột bảng vừa chỉnh chưa được lưu và sẽ mất.");
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),

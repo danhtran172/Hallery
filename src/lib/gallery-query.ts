@@ -1,5 +1,5 @@
 import type { PageObjectResponse } from "@notionhq/client";
-import { plainTextValue } from "@/lib/property-text";
+import { categoryNames, plainTextValue } from "@/lib/property-text";
 import { propertyById } from "@/lib/page-properties";
 
 /**
@@ -42,7 +42,13 @@ export function operatorsFor(configType: string): readonly FilterOperator[] {
   if (configType === "number") return NUMBER_OPERATORS;
   if (configType === "checkbox") return CHECKBOX_OPERATORS;
   if (configType === "date") return DATE_OPERATORS;
-  if (configType === "select" || configType === "status" || configType === "multi_select") {
+  if (
+    configType === "select" ||
+    configType === "status" ||
+    configType === "multi_select" ||
+    configType === "category" ||
+    configType === "color"
+  ) {
     return SELECT_OPERATORS;
   }
   return TEXT_OPERATORS;
@@ -131,8 +137,17 @@ function stringsOf(value: PropertyValue | undefined): string[] {
   if (value.type === "multi_select") return value.multi_select.map((option) => option.name);
   if (value.type === "select") return value.select ? [value.select.name] : [];
   if (value.type === "status") return value.status ? [value.status.name] : [];
+  // A record in two categories belongs to both, as a multi-select does.
+  if ((value as { type: string }).type === "category") return categoryNames(value);
   const text = plainTextValue(value);
   return text === "" ? [] : [text];
+}
+
+/** Every distinct value a property takes across the rows — the choices for filtering a Category or colour. */
+export function distinctValues(pages: PageObjectResponse[], propertyId: string): string[] {
+  const seen = new Set<string>();
+  for (const page of pages) for (const value of stringsOf(propertyOf(page, propertyId))) seen.add(value);
+  return [...seen].sort((a, b) => a.localeCompare(b, "vi"));
 }
 
 /** Case- and accent-insensitive form, so "pokemon" finds "Pokémon" and "do" finds "Đỏ". */

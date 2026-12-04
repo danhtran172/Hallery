@@ -18,6 +18,8 @@ export type GalleryNode = {
   sortOrder: number;
   /** Reached by following a relation rather than picked; listed under the gallery that found it. */
   autoAdded: boolean;
+  /** "notion" or "native" — only for drawing; the tree moves ignore it. */
+  source?: string;
 };
 
 export type GalleryTreeNode = GalleryNode & { children: GalleryTreeNode[] };

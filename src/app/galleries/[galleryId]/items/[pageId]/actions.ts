@@ -18,7 +18,6 @@ import {
   propertyPayload,
   readPickedImage,
   replaceContentImage,
-  toNotionImage,
   type NotionImage,
 } from "@/lib/cover-write";
 import { db } from "@/lib/db";
@@ -29,7 +28,10 @@ import {
   patchGalleryNotionSnapshot,
   snapshotPage,
 } from "@/lib/gallery-notion-cache";
-import { getNotionClient } from "@/lib/notion";
+import { workspaceClient } from "@/lib/gallery-client";
+import { toGalleryImage } from "@/lib/gallery-image";
+import { NativeWriteError } from "@/lib/native-values";
+import { nativeDeletePage } from "@/lib/native-store";
 import { FORM_FIELD_MANIFEST, buildPropertyUpdate, isUnchangedValue } from "@/lib/notion-write";
 import { CONTENT_IMAGE, PAGE_COVER, PROPERTY_PREFIX, parseGalleryConfig } from "@/lib/notion-cover";
 import { parseViewLayoutConfig } from "@/lib/gallery-view";
@@ -49,6 +51,8 @@ function parseFieldName(key: string): { type: string; id: string } | null {
 
 /** A refused page write, in words the reader can act on. */
 function writeErrorMessage(error: unknown): string {
+  // A native gallery's refusals are already written for the reader.
+  if (error instanceof NativeWriteError) return error.message;
   // A page archived in Notion since the last full sync refuses every write with a
   // validation error; "the property changed type" would send the reader looking in the
   // wrong place.
@@ -108,7 +112,7 @@ export async function saveItem(
     },
   });
   if (!gallery) return { error: "Gallery không còn tồn tại." };
-  const notion = getNotionClient(gallery.workspace.accessToken);
+  const notion = workspaceClient(gallery.workspace);
 
   // The page as Hallery last saw it, so untouched fields can be left alone.
   let current: PageObjectResponse | undefined;
@@ -160,7 +164,7 @@ export async function saveItem(
       return { error: "Gallery này không còn chỗ chứa ảnh như đã cấu hình — kiểm tra nguồn ảnh ở Bố cục card." };
     }
     try {
-      image = await toNotionImage(notion, picked);
+      image = await toGalleryImage(notion, picked, gallery.source === "native" ? galleryId : null);
       if (imageTarget === PAGE_COVER) cover = coverPayload(image);
       if (imageTarget.startsWith(PROPERTY_PREFIX)) {
         const name = imageTarget.slice(PROPERTY_PREFIX.length);
@@ -218,4 +222,27 @@ export async function saveItem(
   revalidatePath(`/galleries/${galleryId}/items/${pageId}`);
   revalidatePath(`/galleries/${galleryId}`);
   return { error: null, savedAt: Date.now() };
+}
+
+/**
+ * Deletes a record of a native gallery. A Notion gallery's records are never deleted from
+ * Hallery — that would be a write to Notion nobody asked Hallery to make.
+ */
+export async function deleteItem(galleryId: string, pageId: string): Promise<{ error: string | null }> {
+  const ownerId = await currentOwnerId();
+  const gallery = await db.gallery.findFirst({
+    where: { id: galleryId, ...galleryOf(ownerId) },
+    select: { source: true, deletedAt: true },
+  });
+  if (!gallery || gallery.deletedAt) return { error: "Gallery không còn tồn tại." };
+  if (gallery.source !== "native") return { error: "Chỉ xoá được item của gallery lưu trên Hallery." };
+  try {
+    await nativeDeletePage(galleryId, pageId);
+  } catch (error) {
+    if (error instanceof NativeWriteError) return { error: error.message };
+    console.error("Native item delete failed", error);
+    return { error: "Không xoá được item. Thử lại sau giây lát." };
+  }
+  revalidatePath(`/galleries/${galleryId}`);
+  return { error: null };
 }

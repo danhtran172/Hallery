@@ -332,6 +332,114 @@ Chủ dự án chọn: **nhiều người, y chang QuestLog** (`D:\Workspace\Que
   serverless không chia sẻ bộ nhớ như Host của QuestLog.
 - Không có: MFA, màn quản trị tài khoản, chế độ khách — QuestLog cũng không có hai cái đầu, cái cuối là riêng desktop.
 
+### 4.7g Kiểu cột mới, bảng Category, card theo tỉ lệ ảnh 02–03/11/2026
+
+Chỉ cho **gallery lưu trên Hallery** (native) — gallery Notion không thêm được cột. Không cần migration: cấu hình nằm
+trong `NativeProperty.config`, giá trị trong `NativeItem.properties`, cờ bảng Category trong `Gallery.displayConfig`.
+
+- **Màu** (`color`, `lib/color-value.ts`, `components/color-picker.tsx`, `color-swatch.tsx`): 20 màu sáng + màu tuỳ
+  chọn (#hex / bảng màu), **mix 2–3 màu** chia ½ hoặc ⅓ trên một vòng tròn (conic-gradient), **cầu vồng**. Vẽ như hạt
+  thuỷ tinh (alpha 0.82 + highlight). Giá trị `{mode, colors}`; trong form/mặc định/"lần trước" là một chuỗi
+  (`#ff5c5c`, `mix:#a,#b`, `rainbow`, hoặc tên "Đỏ"). Tìm kiếm/lọc/nhóm/trục phân loại đọc theo **tên màu**. Hiển thị:
+  chấm + tên / chỉ chấm / pill.
+- **Key tự tăng** (`key`, `lib/key-value.ts`, dialog "Quy tắc" ở Cấu trúc): như Auto Number của Lark — dãy phần
+  *ký tự cố định* / *ngày tạo* (8 định dạng, giờ Việt Nam) / *số tăng dần* (1–9 chữ số), bắt đầu từ N, **đếm lại theo
+  ngày/tháng/năm**. Giá trị `{text, number, scope}`. Thêm cột → đánh số item cũ theo thứ tự tạo. Đổi định dạng → giữ số;
+  "Đánh số lại" hoặc đổi kỳ đếm → đánh lại từ đầu (một câu SQL/500 item, không tính là sửa item). Item xoá trả số.
+  ⚠ Hai item tạo cùng lúc có thể trùng số (giống `unique_id` cũ — không khoá).
+- **Công thức gõ kiểu Notion** (`lib/formula-text.ts` = cú pháp, bộ chạy trong `lib/formula.ts`): node `{k:"expr"}`;
+  dialog Công thức có 2 chế độ **Gõ như Notion | Ghép khối** (công thức gõ cũng là một khối "Công thức gõ"). Hỗ trợ
+  `prop("…")`, + - * / % ^, == != > <, and/or/not, `? :`, `[list]`, gọi kiểu `x.f()`, `/* */` `//`, và tham chiếu
+  `{{notion:block_property:…}}` của Notion (công thức Notion đã chuyển sang được điền sẵn). ~90 hàm: if/ifs/let/lets,
+  text (concat, replace(All), test/match regex, substring, split/join, padStart…), số (round/floor/ceil, min/max/sum/mean/
+  median…), ngày (dateAdd/Subtract/Between, formatDate kiểu Day.js tiếng Việt, year/month/date/day/week, timestamp),
+  list (map/filter/find/some/every/count với `current`/`index`, sort/unique/flat/at…). **Không có now()/today()**
+  (giữ quyết định cũ — giá trị chỉ tính khi item đổi). Đổi tên cột → `prop("cũ")` trong công thức gõ tự đổi theo.
+  Lỗi cú pháp báo dòng/cột. Regex: trần 200 ký tự mẫu / 5.000 ký tự chữ (chạy trên server khi dựng snapshot).
+- **Bảng Category + cột Category** (`lib/category-ref.ts`, `components/category-picker.tsx`): "Tạo database" → loại
+  **Bảng Category** (cột mặc định Màu + Mô tả), hoặc bật "Dùng làm bảng Category" ở Cấu trúc. Bảng khác thêm cột
+  **Category** → chọn bảng nguồn, **tối đa 2 field hiện kèm**, chọn một/nhiều. Item lưu id; khi dựng snapshot
+  (`native-store.buildPage`) id được đổi thành `{id, name, color (cột Màu đầu tiên), fields}` nên card/lọc/nhóm/trục/
+  công thức đọc **tên** không cần hỏi bảng kia. Ghi vào bảng Category → **dựng lại snapshot các bảng đang trỏ tới**
+  (`rebuildCategoryDependents`, chỉ chạy nếu gallery là bảng Category). Picker: tìm theo tên + field, "Thêm vào bảng
+  Category" ngay trong picker. Pill tô theo màu category, bấm mở item trong bảng nguồn. Không tắt được cờ Category khi
+  còn cột đang trỏ tới. Mặc định form của cột Category chỉ "trống / như lần trước".
+- **Card theo tỉ lệ ảnh** (`cardWidthFactor`, `gridCardWidth` trong `lib/card-layout.ts`, `.gallery-grid` trong
+  `globals.css`): thay độ rộng cố định (ngang 1 / extra 1.2 / dọc 0.75) bằng hệ số theo tỉ lệ ảnh trên: `(r/1.78)^0.4`
+  → 1:1 ≈ 0.79, 3:4 ≈ 0.71, 2:3 ≈ 0.68, 9:16 ≈ 0.63; ảnh ngang / ảnh cạnh chữ = 1, "rộng hơn" = 1.2. Lưới đổi sang CSS
+  grid `auto-fill`: vừa bao nhiêu cột cỡ đó thì vừa, kéo giãn cho **hàng khít mép**. Card dọc tối đa nửa hàng → điện
+  thoại vẫn 2 card dọc/hàng. Đo trên trang thử (4 card/hàng, 1430px): ngang 4 · rộng 3 · vuông 5 · dọc 6; điện thoại:
+  ngang 1 · vuông/dọc 2. Card Detail: ảnh trên cao tối đa ~68vh (ảnh 9:16 không còn cao quá màn hình).
+- **Editor bố cục card**: bỏ 2 popup chọn ảnh/bố cục phải bấm OK → chọn ngay trên cột trái (chiều ảnh, tỉ lệ, 6 bố cục,
+  "card rộng hơn"), có dòng "Dọc · 0,71× card ngang"; khay property ghi kiểu bằng tiếng Việt + nút **+** thêm vào ô trống
+  đầu tiên; xem trước có ‹ › chuyển item + ngẫu nhiên; bảng phải thành 2 tab **Khung | Property**; phím **Del** bỏ field
+  đang chọn, **Esc** bỏ chọn; màu glyph theo accent/dark mode thay vì emerald cứng.
+- Kiểm: 24 ca end-to-end tầng lưu trữ trên Postgres thật (PGlite cục bộ, `prisma db push`) + 28 ca công thức; UI xem
+  bằng trang thử tạm (đã xoá). **Chưa chạy trên Supabase** vì project đang bị pause (03/11/2026).
+
+### 4.7h Rà soát UX 20/11/2026 — gọn nút, ẩn UI chưa dùng, chuyển động, luồng
+
+Không đổi dữ liệu, schema hay server action nào (trừ thứ tự gọi khi xoá item). Chưa commit.
+
+- **Hộp xác nhận riêng** (`components/confirm-dialog.tsx`: `confirmDialog()` / `confirmDiscard()`, host nằm trong
+  `AppChrome`) thay toàn bộ 21 chỗ `window.confirm`. Trả Promise → mọi `requestClose` thành `async`. Câu hỏi phá huỷ
+  thì nút đỏ + focus mặc định ở "Huỷ"; Esc chỉ đóng câu hỏi, không đóng popup bên dưới (listener gắn từ lúc app tải,
+  vì listener capture trên window chạy theo thứ tự đăng ký). Rời trang cài đặt khi chưa lưu: `lib/use-leave-guard.ts`
+  (chặn click, hỏi, rồi bấm lại link) dùng chung cho editor bố cục card và cột bảng.
+- **Hoàn tác thay cho hỏi trước**: bỏ gallery vào thùng rác không hỏi nữa, toast có nút **Hoàn tác** (`toast(msg, tone,
+  action)`). Xoá hẳn / dọn thùng rác vẫn hỏi.
+- **Gọn nút**: thanh view bỏ nút "⋯" — **bấm tab đang mở = menu của view** (Đổi tên / Nhân bản / Dời / Xoá); bấm lần
+  hai không còn là đổi tên. Trang chủ bỏ nút "Tìm kiếm" (đã có ở thanh bên + Ctrl K) và nút "Thêm gallery" cạnh tên
+  workspace (đã có ô "Thêm gallery" cuối lưới). Thanh bên bỏ link "Kết nối Notion" (còn ở trang chủ và Ctrl K), dòng
+  "Thùng rác" chỉ hiện khi thùng có gì. Popup item khi sửa: chỉ còn một cặp Lưu/Huỷ (trên thanh dính); trang item đầy
+  đủ vẫn giữ cặp ở cuối form. `components/search-button.tsx` đã xoá.
+- **Ẩn UI chưa dùng**: thanh view + công cụ của Gallery **tự trượt đi khi cuộn xuống, hiện lại khi cuộn lên** hoặc khi
+  focus vào nó / đang mở menu (`components/auto-hide-bar.tsx`, chỉ từ `md` — nơi thanh này dính). Ô ngày chỉ hiện "Có
+  giờ / Có ngày kết thúc" khi đã có ngày. Cấu trúc: nút xoá cột hiện theo dòng đang rê/focus (`.reveal-row` /
+  `.reveal-on-row`), phần giải thích kiểu cột gập trong `<details>`. Gợi ý phím (`/`, Ctrl K) ẩn trên màn cảm ứng.
+- **Chuyển động** (`globals.css`): token `--ease-arrive` / `--ease-leave`; card vào lần lượt (8 card đầu so le 25ms,
+  `backwards` để không khoá hover); trang vào nhẹ (`animate-page-in` ở gốc mỗi trang — không chạy lại khi đổi search
+  param, đã đo; cả màn đăng nhập, lỗi, 404, thùng rác); ô gallery ở trang chủ và các bước ở màn chào vào so le
+  (`.stagger-in` + `--i`); popup item có hiệu ứng **đóng** và đổi nội dung khi ‹ ›; toast, hộp xác nhận, drawer điện
+  thoại (trượt từ trái) đều có hiệu ứng ra. `prefers-reduced-motion` vẫn tắt hết như cũ.
+- **Hiệu ứng đóng cho mọi menu và hộp thoại** (`components/exit-ghosts.tsx`, trong `AppChrome`): một MutationObserver
+  — khi một `.popover` hoặc scrim hộp thoại (`role="presentation"` + `bg-scrim`) bị gỡ khỏi trang, một bản sao `inert`
+  thế đúng chỗ, chạy hiệu ứng ra ~120ms rồi tự xoá. Không phải sửa từng menu. Cái nào đã tự có hiệu ứng ra (mang
+  `animate-fade-out`: popup item, hộp xác nhận) thì bỏ qua; popover bị gỡ theo cả trang (điều hướng) cũng bỏ qua.
+- **Vạch tiến trình khi chuyển trang** (`components/nav-progress.tsx`): vạch 2px trên đỉnh cửa sổ, chỉ hiện nếu trang
+  chưa tới sau 140ms, đầy rồi mờ khi địa chỉ đổi, tự bỏ sau 12s. Bắt click trên `a[href]` cùng origin; điều hướng bằng
+  `router.push` (Ctrl K) không có vạch.
+- **Tên kiểu property bằng tiếng Việt** ở Hiển thị / Cột bảng / Phân loại (`describePropertyType` nay dùng
+  `lib/type-words`): "Chọn nhiều", "Công thức → Số" thay cho `multi_select`, `formula → number`. Trang Phân loại bỏ
+  dòng ghi chú "không tốn thêm request".
+- **Luồng**: form "Thêm item" **giữ bản nháp** khi bấm ra ngoài / Esc (chấm vàng trên nút; chỉ "Huỷ" mới bỏ), phím
+  **N** mở form và đưa con trỏ vào ô đầu, **Ctrl+Enter** thêm, ô **Thêm tiếp** giữ form mở để nhập liên tục (form xoá
+  trắng ngay khi ghi xong — để nguyên trong lúc lưới refresh thì dễ Enter lần hai thành item trùng). Lọc: chọn property
+  = thêm điều kiện (một bước, như Sắp xếp). Phím **E** trong popup item = Sửa. Esc ở ô tìm trống thì trả bàn phím lại.
+- **Sửa lỗi gặp khi kiểm**: xoá item (gallery native) xong hiện trang 404 thay vì về gallery — server trả lời lệnh xoá
+  bằng cách render lại đúng trang item vừa mất. Nay **rời item trước rồi mới xoá**; từ popup là `router.back()` nên
+  giữ nguyên bộ lọc.
+- Kiểm: toàn bộ trên Postgres cục bộ (PGlite) với 36 item mẫu, tài khoản giả, cả màn rộng lẫn 375px — **chưa chạy
+  trên Supabase / dữ liệu Notion thật**: ngày 20/11/2026 pooler trả `tenant/user … not found` (project vẫn đang
+  pause), nên không ai kiểm được trên dữ liệu thật cho tới khi bật lại. Kéo-thả không bị đụng tới; cảm giác thật của
+  hiệu ứng cần người xem (pane của agent không chạy animation giữa các lần chụp).
+- **Bắt đầu không cần Notion** (`lib/workspace-kind.ts`, `startWithoutNotion` trong `connect/actions.ts`): màn chào có
+  thêm nút phụ "Chưa dùng Notion? Bắt đầu trên Hallery" → tạo một **workspace không token** (`accessToken = ""`, tên
+  "Hallery", mỗi tài khoản một cái) → về trang chủ với hộp "Tạo database" mở sẵn (`/?create=<id>`). `hasNotion()` là
+  phép thử duy nhất. Với workspace này: hộp tạo database bỏ lựa chọn "Lưu ở" (chỉ Hallery), ô cuối lưới là "Tạo
+  gallery" thay cho "Thêm gallery", trang `/workspaces/[id]/pick` hiện "Tạo gallery mới / Kết nối Notion" thay vì báo
+  token hỏng, menu "+" của thanh view bỏ "Từ database khác…", menu workspace ghi "Kết nối Notion cho workspace này"
+  (chính là luồng kết nối lại — điền token vào, workspace đổi theo tên workspace Notion). `createDatabase` từ chối
+  tạo trong Notion khi workspace không có token. Không đổi schema. Đây là thay đổi phạm vi sản phẩm; **chủ dự án đã
+  chọn "Giữ" khi được hỏi (20/11/2026)**. Bước "kết nối Notion cho workspace này" chưa thử (cần token Notion thật).
+- Kéo-thả: đã thử bằng thao tác chuột thật trong pane (`computer left_click_drag` — dnd-kit nhận, khác với pointer
+  event giả lập): đổi thứ tự gallery ở thanh bên, đổi thứ tự mức sắp xếp, kéo field ra khay và kéo lại vào card ở
+  editor bố cục, đổi thứ tự cột ở editor cột bảng — cả bốn đều chạy.
+- Editor bố cục card chia 3 cột theo **độ rộng của chính nó** (`@container` ở trang, `@4xl:` trong editor) thay vì theo
+  cửa sổ: ở cửa sổ ~1024px với thanh bên mở, khung xem trước từng bị bóp còn ~12px; nay xếp dọc.
+- Hiệu ứng, phần đo được: mọi keyframe mới chỉ đổi `opacity`/`transform`, dài 110–340ms; đã ép chạy hết từng hiệu ứng
+  vào (trang, card, popup, hộp xác nhận, menu) và không phần tử nào kẹt lại ở trạng thái mờ hay lệch.
+
 ### 4.8 Data model
 
 ```
@@ -351,7 +459,7 @@ CoverPosition      → galleryId + notionPageId, posX, posY
 
 `Gallery.displayConfig` chứa: `coverAspect`, `coverRatio`, `coverSource`, `cardsPerRow`, `randomPick`,
 `card`, `detailCard`, `detailWidth`, `detailCoverAspect/Ratio`, `viewType`, `table`,
-`formCard`, `formDefaults`, `formLastValues`, `formCoverTarget`, `formCoverAspect/Ratio`.
+`formCard`, `formDefaults`, `formLastValues`, `formCoverTarget`, `formCoverAspect/Ratio`, `categoryTable` (native).
 
 **Đã xoá:** `Gallery.detailLayout`, model `LayoutTemplate`, `PropertyConfig.hidden` (đổi tên thành `disabled`).
 

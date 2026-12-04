@@ -49,7 +49,8 @@ import {
   type FieldPrefill,
   type FormPrefill,
 } from "@/lib/native-button";
-import { getNotionClient } from "@/lib/notion";
+import { workspaceClient } from "@/lib/gallery-client";
+import { NativeWriteError } from "@/lib/native-values";
 import { NOTION_PROBLEM_COPY, classifyNotionError } from "@/lib/notion-errors";
 import { propertyById } from "@/lib/page-properties";
 
@@ -398,7 +399,7 @@ export async function runNativeButton(
   try {
     const home = await loadGallery(galleryId);
     if (!home) return { error: "Gallery không còn tồn tại hoặc không đọc được." };
-    const notion = getNotionClient(home.row.workspace.accessToken);
+    const notion = workspaceClient(home.row.workspace);
 
     const runStep = async (step: ButtonStep) => {
       switch (step.kind) {
@@ -496,8 +497,8 @@ export async function runNativeButton(
     const where = writes > 1 && step ? `Bước ${done + 1} (${STEP_LABELS[step.kind]}) lỗi: ` : "";
     const landed = done > 0 ? ` ${done} bước trước đã chạy xong.` : "";
     const reason =
-      error instanceof StepError
-        ? error.message
+      error instanceof StepError || error instanceof NativeWriteError
+        ? error.message.replace(/\.$/, "")
         : classifyNotionError(error) === "unavailable"
           ? "Notion từ chối — có thể một giá trị không khớp kiểu hoặc option của property"
           : NOTION_PROBLEM_COPY[classifyNotionError(error)].title;
@@ -614,7 +615,7 @@ export async function loadButtonForm(target: ButtonFormTarget): Promise<ButtonFo
   try {
     const gallery = await loadGallery(target.galleryId);
     if (!gallery) return { error: "Gallery không còn tồn tại hoặc không đọc được." };
-    const notion = getNotionClient(gallery.row.workspace.accessToken);
+    const notion = workspaceClient(gallery.row.workspace);
     const page = await pageFor(notion, gallery, target.pageId, true);
     if (!page) return { error: "Không đọc được record này." };
     const { titleField, fields } = buildItemFields(page, gallery.dataSource, gallery.row.propertyConfigs);

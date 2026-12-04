@@ -16,7 +16,7 @@ export function TrashedGalleryState({ galleryId, name }: { galleryId: string; na
   const [pending, startTransition] = useTransition();
 
   return (
-    <div className="mx-auto flex w-full max-w-lg flex-1 flex-col items-center justify-center px-6 py-20 text-center">
+    <div className="mx-auto flex w-full max-w-lg flex-1 animate-page-in flex-col items-center justify-center px-6 py-20 text-center">
       <span className="flex size-14 items-center justify-center rounded-3xl bg-subtle text-muted">
         <Icon name="trash" className="size-6" />
       </span>

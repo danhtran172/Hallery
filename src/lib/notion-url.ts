@@ -3,6 +3,8 @@
  * server imports so both the server renderer and client components can use them.
  */
 
+import { nativeFileKey } from "@/lib/native-file-url";
+
 /** Notion's web URL for a page or database id, dashed or not. */
 export function notionPageUrl(id: string): string {
   return `https://www.notion.so/${id.replace(/-/g, "")}`;
@@ -28,6 +30,8 @@ const SAFE_SCHEMES = new Set(["http:", "https:", "mailto:", "tel:", "notion:"]);
 export function safeHref(raw: string | null | undefined): string | null {
   const value = raw?.trim();
   if (!value) return null;
+  // A native gallery's own stored file: a path on this app, served behind sign-in.
+  if (nativeFileKey(value)) return value;
   if (SCHEME.test(value)) {
     try {
       return SAFE_SCHEMES.has(new URL(value).protocol) ? value : null;

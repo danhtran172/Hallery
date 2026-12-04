@@ -1,5 +1,6 @@
 import type { Client, DataSourceObjectResponse, PageObjectResponse } from "@notionhq/client";
 import type { CardLayout } from "@/lib/card-layout";
+import type { CardPreviewConfig, ImageSetDef } from "@/lib/card-preview";
 import type { FormDefaults, FormLastValues } from "@/lib/create-form";
 import type { TableLayout, ViewType } from "@/lib/table-layout";
 
@@ -48,6 +49,10 @@ export type GalleryConfig = {
    */
   detailCoverAspect?: CoverAspect;
   detailCoverRatio?: string;
+  /** The panel that opens while the pointer rests on a card — see lib/card-preview. Per view. */
+  preview?: CardPreviewConfig;
+  /** Hallery-only image properties of the gallery ("Ảnh preview"); their pictures are ItemImage rows. */
+  imageSets?: ImageSetDef[];
   /** Whether the toolbar offers a random pick. Absent means on. */
   randomPick?: boolean;
   /** Which fields the quick-entry form shows, and in what order — see lib/create-form. */
@@ -65,6 +70,11 @@ export type GalleryConfig = {
   /** The form's own cover shape, so the picker crops the way the card will. */
   formCoverAspect?: CoverAspect;
   formCoverRatio?: string;
+  /**
+   * A native gallery whose rows are categories: other native galleries' Category columns
+   * pick from it, showing its name, colour and up to two more fields. See lib/category-ref.
+   */
+  categoryTable?: boolean;
 };
 
 /** Cover shape for the create form, falling back to the gallery card's while it has none. */
@@ -162,7 +172,9 @@ export function listUploadTargetNames(dataSource: DataSourceObjectResponse): str
  * per-page API call and is resolved lazily on the client instead.
  */
 export function resolveCoverUrl(page: PageObjectResponse, source: string | undefined): string | null {
-  if (source === CONTENT_IMAGE) return null;
+  // A native record carries its "first body image" on the page itself, so it is as free as
+  // any other source; a Notion page's still needs the lazy lookup.
+  if (source === CONTENT_IMAGE) return nativeContentImageOf(page) ?? null;
 
   if (source?.startsWith(PROPERTY_PREFIX)) {
     const property = page.properties[source.slice(PROPERTY_PREFIX.length)];
@@ -178,6 +190,15 @@ export function resolveCoverUrl(page: PageObjectResponse, source: string | undef
 
   if (!page.cover) return null;
   return page.cover.type === "external" ? page.cover.external.url : page.cover.file.url;
+}
+
+/**
+ * The picture a native gallery's record keeps where a Notion page has its first body image
+ * (see native-store.ts). Undefined for a Notion page — which has to be asked; null for a
+ * native record without one.
+ */
+export function nativeContentImageOf(page: PageObjectResponse): string | null | undefined {
+  return (page as { hallery_content_image?: string | null }).hallery_content_image;
 }
 
 /** URL of the first image block inside a page. Costs one API call. */
